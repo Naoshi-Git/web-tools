@@ -1,5 +1,5 @@
 /**
- * N-in-1 PDF Layout Generator v2.8.0
+ * N-in-1 PDF Layout Generator v2.9.0
  * - Multi-PDF loading, merging (including 1-up 1-page PDF merge), and PDF-level reordering
  * - Obsidian-inspired 3-level Explorer Tree (PDF > Sheet > Page) via N1ExplorerModel & N1ExplorerUI
  * - In-place hidden/excluded pages, blank page insertion, page duplication, sheet & page reordering
@@ -18,10 +18,26 @@
   }
 
   const PRESET_STORAGE_KEY = 'nIn1Presets';
-  const SETTINGS_STORAGE_KEY = 'n1pdf-settings-v2';
+  const SETTINGS_STORAGE_KEY = 'n1pdf-settings-v3';
   const LAST_FILES_CACHE_KEY = 'n1pdf-last-files';
+  const WORKSPACE_STATE_CACHE_KEY = 'n1pdf-workspace-state';
   const LEGACY_LAST_FILE_CACHE_KEY = 'n1pdf-last-file';
   const MAX_PDF_CACHE_BYTES = 25 * 1024 * 1024; // 25 MB
+
+  const DEFAULT_SETTINGS = Object.freeze({
+    paperSize: 'A4',
+    orientation: 'Portrait',
+    gridCols: 1,
+    gridRows: 1,
+    layoutDirection: 'row',
+    globalScale: 1.0,
+    marginMm: 0,
+    globalPaddingMm: 0,
+    cellGapMm: 0,
+    dividerMode: 'none',
+    printPageNumbers: false,
+    previewCols: 1
+  });
 
   const PDFJS_CDN_BASE = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174';
   const PREVIEW_MAX_WIDTH = 800;
@@ -42,26 +58,29 @@
   // Source PDF pool: keeps pdfDoc & buffer alive while any page in any document references it
   const sourcePool = new Map();
   let selectedKey = '';
+  let selectedItemUids = new Set();
+  let selectionAnchorUid = null;
   let explorerSearchQuery = '';
 
-  let paperSize = 'A4';
-  let orientation = 'Portrait';
-  let gridCols = 2;
-  let gridRows = 2;
-  let globalScale = 1.0;
-  let layoutDirection = 'row';
-  let marginMm = 10;
-  let globalPaddingMm = 0;
-  let cellGapMm = 0;
-  let dividerMode = 'none';
-  let printPageNumbers = false;
+  let paperSize = DEFAULT_SETTINGS.paperSize;
+  let orientation = DEFAULT_SETTINGS.orientation;
+  let gridCols = DEFAULT_SETTINGS.gridCols;
+  let gridRows = DEFAULT_SETTINGS.gridRows;
+  let globalScale = DEFAULT_SETTINGS.globalScale;
+  let layoutDirection = DEFAULT_SETTINGS.layoutDirection;
+  let marginMm = DEFAULT_SETTINGS.marginMm;
+  let globalPaddingMm = DEFAULT_SETTINGS.globalPaddingMm;
+  let cellGapMm = DEFAULT_SETTINGS.cellGapMm;
+  let dividerMode = DEFAULT_SETTINGS.dividerMode;
+  let printPageNumbers = DEFAULT_SETTINGS.printPageNumbers;
   const PAGE_NUMBER_MARGIN_PT = 18;
   const PAGE_NUMBER_SIZE_PT = 9;
   const PAGE_NUMBER_BASELINE_PT = 5;
   let pageRangeStr = '';
   let uiZoom = 1.0;
-  let previewCols = 1;
+  let previewCols = DEFAULT_SETTINGS.previewCols;
   let cacheStatusText = '待機中';
+  let filesCacheDirty = false;
 
   // LRU Bitmap Cache & Render Lifecycle
   const pageRenderer = window.N1PdfShared.createPageRenderer({ resolveSource: (id, _doc, pdfSnapshot) => {
@@ -96,9 +115,15 @@
   const btnExplorerSearchClear = document.getElementById('btn-explorer-search-clear');
   const explorerHiddenBanner = document.getElementById('explorer-hidden-banner');
   const explorerHiddenCount = document.getElementById('explorer-hidden-count');
+  const explorerSelectionBar = document.getElementById('explorer-selection-bar');
+  const explorerSelectionCount = document.getElementById('explorer-selection-count');
+  const btnSelHide = document.getElementById('btn-sel-hide');
+  const btnSelRestore = document.getElementById('btn-sel-restore');
+  const btnSelClear = document.getElementById('btn-sel-clear');
   const explorerTreeEl = document.getElementById('explorer-tree');
   const explorerFooterHint = document.getElementById('explorer-footer-hint');
   const btnRestoreAll = document.getElementById('btn-restore-all');
+  const btnResetSettings = document.getElementById('btn-reset-settings');
   const previewColsSeg = document.getElementById('preview-cols-seg');
 
   const nPresetGroup = document.getElementById('n-preset-group');
@@ -195,6 +220,66 @@
     }
   }
 
+  function isAtDefaultSettings() {
+    return (
+      paperSize === DEFAULT_SETTINGS.paperSize &&
+      orientation === DEFAULT_SETTINGS.orientation &&
+      gridCols === DEFAULT_SETTINGS.gridCols &&
+      gridRows === DEFAULT_SETTINGS.gridRows &&
+      layoutDirection === DEFAULT_SETTINGS.layoutDirection &&
+      Math.abs(globalScale - DEFAULT_SETTINGS.globalScale) < 1e-6 &&
+      marginMm === DEFAULT_SETTINGS.marginMm &&
+      globalPaddingMm === DEFAULT_SETTINGS.globalPaddingMm &&
+      cellGapMm === DEFAULT_SETTINGS.cellGapMm &&
+      dividerMode === DEFAULT_SETTINGS.dividerMode &&
+      printPageNumbers === DEFAULT_SETTINGS.printPageNumbers &&
+      previewCols === DEFAULT_SETTINGS.previewCols &&
+      pageRangeStr.trim() === '' &&
+      (!pageRangeInput || pageRangeInput.value.trim() === '')
+    );
+  }
+
+  function updateResetButtonState() {
+    if (btnResetSettings) {
+      btnResetSettings.disabled = isAtDefaultSettings();
+    }
+  }
+
+  function resetSettingsToDefaults() {
+    const hadPageRange = pageRangeStr !== '' || (pageRangeInput && pageRangeInput.value.trim() !== '');
+    paperSize = DEFAULT_SETTINGS.paperSize;
+    orientation = DEFAULT_SETTINGS.orientation;
+    gridCols = DEFAULT_SETTINGS.gridCols;
+    gridRows = DEFAULT_SETTINGS.gridRows;
+    layoutDirection = DEFAULT_SETTINGS.layoutDirection;
+    globalScale = DEFAULT_SETTINGS.globalScale;
+    marginMm = DEFAULT_SETTINGS.marginMm;
+    globalPaddingMm = DEFAULT_SETTINGS.globalPaddingMm;
+    cellGapMm = DEFAULT_SETTINGS.cellGapMm;
+    dividerMode = DEFAULT_SETTINGS.dividerMode;
+    printPageNumbers = DEFAULT_SETTINGS.printPageNumbers;
+    previewCols = DEFAULT_SETTINGS.previewCols;
+    pageRangeStr = '';
+    if (pageRangeInput) {
+      pageRangeInput.value = '';
+      pageRangeInput.removeAttribute('aria-invalid');
+    }
+    if (pageRangeError) pageRangeError.hidden = true;
+    if (presetSelect) presetSelect.value = '';
+    if (presetNameInput) presetNameInput.value = '';
+    if (btnDeletePreset) btnDeletePreset.classList.add('hidden');
+
+    syncAllControlsFromState();
+    updatePreviewScale();
+    saveSettings();
+    if (hadPageRange && documents.length > 0) {
+      workspaceChanged(0);
+    } else {
+      scheduleRender(0);
+    }
+    notify('レイアウト設定を初期値（1-up・余白0）にリセットしました', 'info');
+  }
+
   // Settings Persistence
   function saveSettings() {
     try {
@@ -215,6 +300,7 @@
     } catch (_) {
       // ignore storage errors
     }
+    updateResetButtonState();
   }
 
   function restoreSettings() {
@@ -257,9 +343,11 @@
     dividerSelect.value = dividerMode;
     printPageNumbersInput.checked = printPageNumbers;
     syncPreviewColsUI();
+    updateResetButtonState();
   }
 
   function syncPreviewColsUI() {
+    const anchor = capturePreviewScrollAnchor();
     if (previewContainer) {
       previewContainer.classList.toggle('is-2col', previewCols === 2);
     }
@@ -268,6 +356,7 @@
         btn.classList.toggle('active', parseInt(btn.dataset.previewCols, 10) === previewCols);
       });
     }
+    restorePreviewScrollAnchor(anchor);
   }
 
   function syncPresetPills() {
@@ -285,6 +374,7 @@
       pageLazyObserver.disconnect();
       pageLazyObserver = null;
     }
+    lazyRendererQueue.clear();
   }
 
   function clearPageCache() {
@@ -328,10 +418,22 @@
         try { await entry.pdfDoc.destroy(); } catch (_) {}
       }
     }
+    if (staleEntries.length > 0) {
+      filesCacheDirty = true;
+    }
   }
 
-  // IndexedDB Multi-PDF Cache Helpers
-  async function persistDocumentsToCache({ clear = false, restored = false } = {}) {
+  function canRestoreWorkspaceState(workspaceState, sources) {
+    const docs = workspaceState?.documents;
+    if (!Array.isArray(docs) || docs.length === 0) return false;
+    const ids = new Set(sources.map((entry) => entry.id));
+    return docs.every((doc) => ids.has(doc.sourceId) &&
+      Array.isArray(doc.items) &&
+      doc.items.every((item) => item.blank || ids.has(item.sourceId)));
+  }
+
+  // IndexedDB Multi-PDF Cache Helpers (files separated from lightweight workspace state)
+  async function persistDocumentsToCache({ clear = false, restored = false, forceFiles = false } = {}) {
     clearTimeout(cacheSaveTimer);
     cacheSaveTimer = null;
     const myRevision = ++cacheRevision;
@@ -341,11 +443,17 @@
       if (!cache) {
         status = '利用不可';
       } else if (clear || (cache.isEnabled() && !documents.length)) {
+        filesCacheDirty = false;
         const savedAt = workspaceJournal.write(Model.snapshotWorkspace([], ''));
-        const deleted = await Promise.all([cache.del(LAST_FILES_CACHE_KEY), cache.del(LEGACY_LAST_FILE_CACHE_KEY)]);
+        const deleted = await Promise.all([
+          cache.del(LAST_FILES_CACHE_KEY),
+          cache.del(WORKSPACE_STATE_CACHE_KEY),
+          cache.del(LEGACY_LAST_FILE_CACHE_KEY)
+        ]);
         if (deleted.every(Boolean)) workspaceJournal.clear(savedAt);
         status = cache.isEnabled() ? 'クリア済' : 'キャッシュ無効';
       } else if (!cache.isEnabled()) {
+        filesCacheDirty = false;
         workspaceJournal.clear();
         status = 'キャッシュ無効';
       } else {
@@ -355,22 +463,39 @@
           sourceIds.add(doc.sourceId);
           for (const item of doc.items) if (!item.blank) sourceIds.add(item.sourceId);
         }
-        const sources = Array.from(sourceIds, (id) => getSourceDoc(id));
+        const sources = Array.from(sourceIds, (id) => getSourceDoc(id)).filter(Boolean);
         const totalBytes = sources.reduce((sum, src) => sum + src.buffer.byteLength, 0);
         if (totalBytes > MAX_PDF_CACHE_BYTES) {
-          await Promise.all([cache.del(LAST_FILES_CACHE_KEY), cache.del(LEGACY_LAST_FILE_CACHE_KEY)]);
+          filesCacheDirty = false;
+          await Promise.all([
+            cache.del(LAST_FILES_CACHE_KEY),
+            cache.del(WORKSPACE_STATE_CACHE_KEY),
+            cache.del(LEGACY_LAST_FILE_CACHE_KEY)
+          ]);
           status = `25 MB超のため未保存 (${formatBytes(totalBytes)})`;
         } else {
           const savedAt = workspaceJournal.write(workspaceState);
-          const payload = {
-            files: sources.map(({ id, name, buffer }) => ({ id, name, buffer, size: buffer.byteLength })),
-            workspaceState,
-            savedAt
-          };
-          const ok = await cache.set(LAST_FILES_CACHE_KEY, payload, { sizeBytes: totalBytes });
-          if (ok) {
-            workspaceJournal.clear(savedAt);
-            await cache.del(LEGACY_LAST_FILE_CACHE_KEY);
+          const shouldWriteFiles = forceFiles || filesCacheDirty;
+          let ok = false;
+          if (shouldWriteFiles) {
+            const payload = {
+              files: sources.map(({ id, name, buffer }) => ({ id, name, buffer, size: buffer.byteLength })),
+              workspaceState,
+              savedAt
+            };
+            const [filesOk, stateOk] = await Promise.all([
+              cache.set(LAST_FILES_CACHE_KEY, payload, { sizeBytes: totalBytes }),
+              cache.set(WORKSPACE_STATE_CACHE_KEY, { workspaceState, savedAt })
+            ]);
+            ok = Boolean(filesOk);
+            if (ok) {
+              filesCacheDirty = false;
+              if (stateOk) workspaceJournal.clear(savedAt);
+              await cache.del(LEGACY_LAST_FILE_CACHE_KEY);
+            }
+          } else {
+            ok = await cache.set(WORKSPACE_STATE_CACHE_KEY, { workspaceState, savedAt });
+            if (ok) workspaceJournal.clear(savedAt);
           }
           status = ok ? `${restored ? '復元済' : '保存済'} (${formatBytes(totalBytes)})` : '保存スキップ';
         }
@@ -390,8 +515,8 @@
       workspaceJournal.write(Model.snapshotWorkspace(documents, pageRangeStr));
     }
     clearTimeout(cacheSaveTimer);
-    cacheSaveTimer = setTimeout(persistDocumentsToCache, 60);
-    updateActionButtonsState();
+    cacheSaveTimer = setTimeout(persistDocumentsToCache, 250);
+    updateActionButtonsState(computeAllDocuments());
     scheduleRender(debounceMs);
   }
 
@@ -403,6 +528,7 @@
     else pageRangeInput.removeAttribute('aria-invalid');
     pageRangeError.textContent = error;
     pageRangeError.hidden = !error;
+    updateResetButtonState();
     if (error) return;
     if (!debounceMs) pageRangeInput.value = value;
     if (value !== pageRangeStr) {
@@ -439,6 +565,9 @@
     documents = [];
     sourcePool.clear();
     selectedKey = '';
+    selectedItemUids.clear();
+    selectionAnchorUid = null;
+    ExplorerUI.closeContextMenu();
     explorerSearchQuery = '';
     explorerSearchInput.value = '';
     btnExplorerSearchClear.classList.add('hidden');
@@ -448,10 +577,12 @@
     pageRangeError.hidden = true;
     clearPageCache();
     downloadUrls.clear();
+    updateSelectionBarUI();
+    updateResetButtonState();
 
     const cleared = persistDocumentsToCache({ clear: true });
     renderEmptyCanvas();
-    updateActionButtonsState();
+    updateActionButtonsState(new Map());
     refreshExplorer(new Map());
     updateSummaryUI(new Map());
     await Promise.all([...oldSources.map(({ pdfDoc }) => pdfDoc.destroy().catch(() => {})), cleared]);
@@ -462,10 +593,13 @@
     const idx = documents.findIndex((doc) => doc.id === docId);
     if (idx === -1) return;
     const [removed] = documents.splice(idx, 1);
+    filesCacheDirty = true;
     pruneUnusedSources();
+    pruneSelectedUids();
     if (selectedKey.startsWith(`doc:${docId}`) || selectedKey.startsWith(`sheet:${docId}:`)) {
       selectedKey = '';
     }
+    updateSelectionBarUI();
     workspaceChanged();
     notify(`${removed.name} を削除しました`, 'info');
   }
@@ -522,13 +656,15 @@
         cacheStatusText = `復元済 (${formatBytes(totalBytes)})`;
         if (recovering) {
           pruneUnusedSources();
-          persistDocumentsToCache({ restored: true });
+          filesCacheDirty = true;
+          persistDocumentsToCache({ restored: true, forceFiles: true });
         }
       } else {
-        persistDocumentsToCache();
+        filesCacheDirty = true;
+        persistDocumentsToCache({ forceFiles: true });
       }
 
-      updateActionButtonsState();
+      updateActionButtonsState(computeAllDocuments());
       await renderLayout();
       if (myLoadToken !== loadToken) return;
       if (fromCache) {
@@ -580,7 +716,124 @@
     setTimeout(() => el.classList.remove(flashClass), 900);
   }
 
+  function pruneSelectedUids() {
+    if (selectedItemUids.size === 0 && !selectionAnchorUid) return;
+    const existing = new Set();
+    for (const doc of documents) {
+      for (const item of doc.items) existing.add(item.uid);
+    }
+    for (const uid of Array.from(selectedItemUids)) {
+      if (!existing.has(uid)) selectedItemUids.delete(uid);
+    }
+    if (selectionAnchorUid && !existing.has(selectionAnchorUid)) {
+      selectionAnchorUid = null;
+    }
+    if (selectedKey.startsWith('item:') && !existing.has(selectedKey.slice(5))) {
+      selectedKey = '';
+    }
+  }
+
+  function updateSelectionBarUI() {
+    if (!explorerSelectionBar) return;
+    pruneSelectedUids();
+    const count = selectedItemUids.size;
+    if (count < 2) {
+      explorerSelectionBar.classList.add('hidden');
+      return;
+    }
+    let visibleCount = 0;
+    let hiddenCount = 0;
+    for (const doc of documents) {
+      for (const item of doc.items) {
+        if (!selectedItemUids.has(item.uid)) continue;
+        if (item.isHidden) hiddenCount++;
+        else visibleCount++;
+      }
+    }
+    if (explorerSelectionCount) {
+      explorerSelectionCount.textContent = `${count}件選択`;
+    }
+    if (btnSelHide) {
+      btnSelHide.classList.toggle('hidden', visibleCount === 0);
+      btnSelHide.textContent = visibleCount > 0 ? `一括除外 (${visibleCount})` : '一括除外';
+    }
+    if (btnSelRestore) {
+      btnSelRestore.classList.toggle('hidden', hiddenCount === 0);
+      btnSelRestore.textContent = hiddenCount > 0 ? `一括復元 (${hiddenCount})` : '一括復元';
+    }
+    explorerSelectionBar.classList.remove('hidden');
+  }
+
+  function handleSelectionChange(nextSet, nextAnchor) {
+    selectedItemUids = nextSet instanceof Set ? new Set(nextSet) : new Set(nextSet || []);
+    selectionAnchorUid = nextAnchor ?? null;
+    if (selectedItemUids.size === 1) {
+      selectedKey = `item:${Array.from(selectedItemUids)[0]}`;
+    } else if (selectedItemUids.size >= 2) {
+      selectedKey = '';
+    }
+    ExplorerUI.syncSelectionClasses(explorerTreeEl, selectedKey, selectedItemUids, selectionAnchorUid);
+    updateSelectionBarUI();
+  }
+
+  function executeBatchAction(action, uids) {
+    const targetUids = uids instanceof Set ? uids : new Set(uids || selectedItemUids);
+    if (targetUids.size === 0) return;
+    let changed = false;
+    switch (action) {
+      case 'hide': {
+        const count = Model.setItemsHidden(documents, targetUids, true);
+        if (count > 0) {
+          changed = true;
+          notify(`${count}件を除外（非表示）しました`, 'info');
+        }
+        break;
+      }
+      case 'restore': {
+        const count = Model.setItemsHidden(documents, targetUids, false);
+        if (count > 0) {
+          changed = true;
+          notify(`${count}件を復元（表示）しました`, 'info');
+        }
+        break;
+      }
+      case 'rotate': {
+        const count = Model.rotateItems(documents, targetUids, 90);
+        if (count > 0) {
+          changed = true;
+          notify(`${count}件を90°回転しました`, 'info');
+        }
+        break;
+      }
+      case 'duplicate': {
+        const created = Model.duplicateItems(documents, targetUids);
+        if (created.length > 0) {
+          changed = true;
+          notify(`${created.length}件を複製しました`, 'success');
+        }
+        break;
+      }
+      case 'remove': {
+        const count = Model.removeRemovableItems(documents, targetUids);
+        if (count > 0) {
+          pruneSelectedUids();
+          pruneUnusedSources();
+          changed = true;
+          notify(`${count}件の空白・複製を削除しました`, 'info');
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    if (changed) {
+      workspaceChanged();
+    }
+    updateSelectionBarUI();
+  }
+
   function refreshExplorer(computedByDocId) {
+    pruneSelectedUids();
     ExplorerUI.renderExplorerTree({
       Model,
       container: explorerTreeEl,
@@ -589,24 +842,16 @@
       slotsPerSheet: gridCols * gridRows,
       searchQuery: explorerSearchQuery,
       selectedKey,
+      selectedItemUids,
+      selectionAnchorUid,
       formatBytes,
       callbacks: {
         onTreeChanged: () => refreshExplorer(computeAllDocuments()),
+        onSelectionChange: handleSelectionChange,
+        onBatchAction: executeBatchAction,
         onSelect: (key, selector) => {
           selectedKey = key;
-          if (explorerTreeEl) {
-            explorerTreeEl.querySelectorAll('.n1-exp-row.is-selected').forEach((el) => el.classList.remove('is-selected'));
-            let targetRow = null;
-            if (key.startsWith('doc:')) {
-              targetRow = explorerTreeEl.querySelector(`.n1-exp-row.is-doc[data-doc-id="${key.slice(4)}"]`);
-            } else if (key.startsWith('sheet:')) {
-              const parts = key.split(':');
-              targetRow = explorerTreeEl.querySelector(`.n1-exp-row.is-sheet[data-doc-id="${parts[1]}"][data-sheet-idx="${parts[2]}"]`);
-            } else if (key.startsWith('item:')) {
-              targetRow = explorerTreeEl.querySelector(`.n1-exp-row.is-item[data-item-uid="${key.slice(5)}"]`);
-            }
-            if (targetRow) targetRow.classList.add('is-selected');
-          }
+          ExplorerUI.syncSelectionClasses(explorerTreeEl, selectedKey, selectedItemUids, selectionAnchorUid);
           if (selector) scrollToPreviewTarget(selector);
         },
         onMoveDoc: (fromIdx, toIdx, pos) => {
@@ -655,16 +900,19 @@
         },
         onRemoveItem: (doc, uid) => {
           Model.removeItem(doc, uid);
+          pruneSelectedUids();
           pruneUnusedSources();
           workspaceChanged();
         }
       }
     });
+    updateSelectionBarUI();
   }
 
-  function updateActionButtonsState() {
+  function updateActionButtonsState(computedByDocId) {
     const hasDocs = documents.length > 0;
-    const hasOutput = hasDocs && Array.from(computeAllDocuments().values())
+    const computed = computedByDocId || (hasDocs ? computeAllDocuments() : new Map());
+    const hasOutput = hasDocs && Array.from(computed.values())
       .some((info) => info.activeVisibleCount > 0);
     const exportDisabled = isExporting || !hasOutput;
     [btnExportTop, btnExport, btnExportDrawer, btnPrint, btnPrintDrawer].forEach((btn) => {
@@ -735,14 +983,62 @@
     explorerFooterHint.classList.remove('hidden');
   }
 
+  function capturePreviewScrollAnchor() {
+    if (!previewScrollArea || !previewContainer) return null;
+    const wrappers = previewContainer.querySelectorAll('.sheet-wrapper');
+    if (wrappers.length === 0) return null;
+    const scrollRect = previewScrollArea.getBoundingClientRect();
+    const scrollTop = previewScrollArea.scrollTop;
+    const scrollLeft = previewScrollArea.scrollLeft;
+    for (const el of wrappers) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > scrollRect.top + 1) {
+        return {
+          id: el.id || '',
+          globalSheet: parseInt(el.dataset.globalSheet || '0', 10),
+          offsetFromTop: rect.top - scrollRect.top,
+          scrollTop,
+          scrollLeft
+        };
+      }
+    }
+    const last = wrappers[wrappers.length - 1];
+    return {
+      id: last.id || '',
+      globalSheet: parseInt(last.dataset.globalSheet || '0', 10),
+      offsetFromTop: last.getBoundingClientRect().top - scrollRect.top,
+      scrollTop,
+      scrollLeft
+    };
+  }
+
+  function restorePreviewScrollAnchor(anchor) {
+    if (!anchor || !previewScrollArea || !previewContainer) return;
+    let target = anchor.id ? document.getElementById(anchor.id) : null;
+    if (target && !previewContainer.contains(target)) target = null;
+    if (!target && anchor.globalSheet > 0) {
+      target = previewContainer.querySelector(`.sheet-wrapper[data-global-sheet="${anchor.globalSheet}"]`);
+    }
+    if (target) {
+      const scrollRect = previewScrollArea.getBoundingClientRect();
+      const currentOffset = target.getBoundingClientRect().top - scrollRect.top;
+      const delta = currentOffset - anchor.offsetFromTop;
+      if (Math.abs(delta) > 0.5) {
+        previewScrollArea.scrollTop += delta;
+      }
+    } else {
+      previewScrollArea.scrollTop = anchor.scrollTop;
+    }
+    previewScrollArea.scrollLeft = anchor.scrollLeft;
+  }
+
   // Preview UI Zoom & Scale
   function updateUIZoom() {
+    const anchor = capturePreviewScrollAnchor();
     previewContainer.style.setProperty('--ui-zoom', String(uiZoom));
-    if (!('zoom' in document.body.style)) {
-      previewContainer.style.transform = `scale(${uiZoom})`;
-      previewContainer.style.marginBottom = `${60 * uiZoom}px`;
-    }
+    previewContainer.classList.toggle('is-zoomed-in', uiZoom > 1.001);
     previewZoomLevel.textContent = `${Math.round(uiZoom * 100)}%`;
+    restorePreviewScrollAnchor(anchor);
   }
 
   function updatePreviewScale() {
@@ -792,8 +1088,8 @@
     const presets = readPresets();
     if (Object.keys(presets).length === 0) {
       presets['デフォルト'] = {
-        paperSize: 'A4', orientation: 'Portrait', gridCols: 2, gridRows: 2,
-        layoutDirection: 'row', globalScale: 1.0, marginMm: 10,
+        paperSize: 'A4', orientation: 'Portrait', gridCols: 1, gridRows: 1,
+        layoutDirection: 'row', globalScale: 1.0, marginMm: 0,
         globalPaddingMm: 0, cellGapMm: 0, dividerMode: 'none'
       };
       writePresets(presets);
@@ -816,13 +1112,13 @@
       gridCols = clamp(parseInt(preset.gridCols, 10), 1, 6);
       gridRows = clamp(parseInt(preset.gridRows, 10), 1, 6);
     } else {
-      const g = getPresetGrid(preset.nValue || 4, orientation);
+      const g = getPresetGrid(preset.nValue || 1, orientation);
       gridCols = g.cols;
       gridRows = g.rows;
     }
     layoutDirection = preset.layoutDirection === 'column' ? 'column' : 'row';
     globalScale = clamp(parseFloat(preset.globalScale) || 1.0, 0.1, 3.0);
-    marginMm = clamp(preset.marginMm !== undefined ? parseInt(preset.marginMm, 10) : 10, 0, 50);
+    marginMm = clamp(preset.marginMm !== undefined ? parseInt(preset.marginMm, 10) : 0, 0, 50);
     globalPaddingMm = clamp(preset.globalPaddingMm !== undefined ? parseInt(preset.globalPaddingMm, 10) : 0, 0, 50);
     cellGapMm = clamp(preset.cellGapMm !== undefined ? parseInt(preset.cellGapMm, 10) : 0, 0, 30);
     dividerMode = preset.dividerMode || 'none';
@@ -898,10 +1194,12 @@
   }
 
   let runLazyJob;
-  const lazyRendererQueue = window.N1PdfShared.createLazyQueue(3, (job) => runLazyJob(job));
+  const lazyRendererQueue = window.N1PdfShared.createLazyQueue(DECODE_CONCURRENCY, (job) => runLazyJob(job), {
+    isValid: (job) => job.myToken === renderToken && job.img.isConnected && job.img.dataset.loaded !== '1'
+  });
 
   runLazyJob = async function ({ img, myToken }) {
-    if (myToken !== renderToken || img.dataset.loaded === '1') return;
+    if (myToken !== renderToken || !img.isConnected || img.dataset.loaded === '1') return;
     const docId = img.dataset.docId || '';
     const pageIndex = parseInt(img.dataset.pageIndex || '', 10);
     const doc = getSourceDoc(docId);
@@ -912,6 +1210,7 @@
       if (myToken !== renderToken || !entry || !entry.url) return;
       ExplorerUI.applyPagePreview(Model, img, entry);
       if (img.parentElement) img.parentElement.classList.remove('is-loading');
+      if (pageLazyObserver) pageLazyObserver.unobserve(img);
     } catch (err) {
       img.dataset.loaded = '0';
       console.error(`Lazy doc ${doc.name} page ${pageIndex + 1} render error:`, err);
@@ -919,11 +1218,11 @@
   };
 
   function hydrateLazyImage(img, myToken) {
-    if (myToken !== renderToken || img.dataset.loaded === '1') return;
-    lazyRendererQueue.enqueue({ img, myToken });
+    if (myToken !== renderToken || !img.isConnected || img.dataset.loaded === '1') return;
+    lazyRendererQueue.enqueue({ img, myToken }, { priority: true });
   }
 
-  // Render Preview Layout + Explorer
+  // Render Preview Layout + Explorer (with sheet-level DOM reuse & scroll anchoring)
   async function renderLayout() {
     if (documents.length === 0) {
       disconnectLazyObserver();
@@ -934,6 +1233,7 @@
     }
 
     const myToken = ++renderToken;
+    const scrollAnchor = capturePreviewScrollAnchor();
     updatePreviewScale();
     disconnectLazyObserver();
     const computedByDocId = computeAllDocuments();
@@ -986,7 +1286,18 @@
       if (info) totalGlobalSheets += info.sheets.filter((s) => s.visibleItems.length > 0).length;
     }
 
-    const frag = document.createDocumentFragment();
+    // Build reusable pool of existing sheet wrappers keyed by content + layout signature
+    const reusableSheets = new Map();
+    for (const el of previewContainer.children) {
+      if (el.classList.contains('sheet-wrapper') && el._sheetKey) {
+        const list = reusableSheets.get(el._sheetKey);
+        if (list) list.push(el);
+        else reusableSheets.set(el._sheetKey, [el]);
+      }
+    }
+
+    const baseLayoutKey = `${paperSize}|${orientation}|${cols}x${rows}|${layoutDirection}|${marginMm}|${globalPaddingMm}|${cellGapMm}|${dividerMode}|${printPageNumbers ? 1 : 0}`;
+    const desiredNodes = [];
     const lazyImages = [];
     let globalSheetCounter = 0;
 
@@ -1007,28 +1318,20 @@
           <span class="n1-doc-divider-meta">${slotsPerSheet === 1 ? `${info.activePageCount}頁` : `${info.activePageCount}頁 · ${activeSheets.length}シート`}</span>
         `;
         divider.querySelector('.n1-doc-divider-name').textContent = doc.name;
-        frag.appendChild(divider);
+        desiredNodes.push(divider);
       }
 
       if (activeSheets.length === 0) {
         const emptyNotice = document.createElement('div');
-        emptyNotice.className = 'n1-empty-sheet';
+        emptyNotice.className = 'n1-empty-sheet n1-drawer-empty';
         emptyNotice.id = `sheet-${doc.id}-0`;
-        emptyNotice.classList.add('n1-drawer-empty');
         emptyNotice.textContent = `「${doc.name}」はすべてのページが除外または範囲外です。右のエクスプローラーから復元できます。`;
-        frag.appendChild(emptyNotice);
+        desiredNodes.push(emptyNotice);
         continue;
       }
 
       for (const sheet of activeSheets) {
         const s = globalSheetCounter++;
-        const wrapperEl = document.createElement('div');
-        wrapperEl.className = 'sheet-wrapper';
-        wrapperEl.id = `sheet-${doc.id}-${sheet.sheetIndexInDoc}`;
-        wrapperEl.dataset.globalSheet = String(s + 1);
-
-        const metaEl = document.createElement('div');
-        metaEl.className = 'sheet-meta';
         const oriLabel = orientation === 'Portrait' ? `${paper.label}縦` : `${paper.label}横`;
         const sideLabel = marginMm > 0
           ? (orientation === 'Portrait'
@@ -1037,12 +1340,70 @@
           : oriLabel;
         const origNo = sheet.originalSheetNo || (sheet.sheetIndexInDoc + 1);
         const reorderedNote = origNo !== sheet.sheetIndexInDoc + 1 ? ` · 元シート ${origNo}` : '';
-        const leftSpan = document.createElement('span');
-        leftSpan.textContent = documents.length > 1
+        const leftText = documents.length > 1
           ? `シート ${s + 1} / ${totalGlobalSheets}（${doc.name} #${sheet.sheetIndexInDoc + 1}${reorderedNote}）`
           : (origNo !== sheet.sheetIndexInDoc + 1
             ? `出力 #${s + 1} / ${totalGlobalSheets}（元シート ${origNo}）`
             : `シート ${s + 1} / ${totalGlobalSheets}`);
+
+        let slotSig = '';
+        for (let i = 0; i < slotsPerSheet; i++) {
+          const entry = sheet.visibleItems[i] || null;
+          const slotItem = entry ? entry.item : null;
+          if (!slotItem) {
+            slotSig += '|_';
+          } else if (slotItem.type === 'blank') {
+            slotSig += `|b:${slotItem.uid}`;
+          } else {
+            const srcId = slotItem.sourceDocId || doc.id;
+            slotSig += `|p:${doc.id}:${slotItem.uid}:${srcId}:${slotItem.pageIndex}:${slotItem.rotation || 0}:${entry.copyNumber}:${entry.isForeign ? 1 : 0}`;
+          }
+        }
+        const sheetKey = `${baseLayoutKey}|${marginMm > 0 ? s % 2 : 0}${slotSig}`;
+        const poolList = reusableSheets.get(sheetKey);
+        const reused = poolList && poolList.length ? poolList.shift() : null;
+
+        if (reused) {
+          reused.id = `sheet-${doc.id}-${sheet.sheetIndexInDoc}`;
+          reused.dataset.globalSheet = String(s + 1);
+          const metaEl = reused.querySelector('.sheet-meta');
+          if (metaEl && metaEl.children.length >= 2) {
+            if (metaEl.children[0].textContent !== leftText) metaEl.children[0].textContent = leftText;
+            if (metaEl.children[1].textContent !== sideLabel) metaEl.children[1].textContent = sideLabel;
+          }
+          if (printPageNumbers) {
+            const footer = reused.querySelector('.n1-print-page-number');
+            const footerText = `${s + 1} / ${totalGlobalSheets}`;
+            if (footer && footer.textContent !== footerText) footer.textContent = footerText;
+          }
+          reused.querySelectorAll('.page-preview-img').forEach((img) => {
+            if (img.dataset.loaded === '1') return;
+            const srcId = img.dataset.docId;
+            const pIdx = parseInt(img.dataset.pageIndex || '', 10);
+            if (!srcId || !Number.isFinite(pIdx)) return;
+            const cached = pageBitmapCache.get(getCacheKey(srcId, pIdx));
+            if (cached && cached.url) {
+              ExplorerUI.applyPagePreview(Model, img, cached);
+              img.dataset.loaded = '1';
+              if (img.parentElement) img.parentElement.classList.remove('is-loading');
+            } else {
+              lazyImages.push(img);
+            }
+          });
+          desiredNodes.push(reused);
+          continue;
+        }
+
+        const wrapperEl = document.createElement('div');
+        wrapperEl.className = 'sheet-wrapper';
+        wrapperEl.id = `sheet-${doc.id}-${sheet.sheetIndexInDoc}`;
+        wrapperEl.dataset.globalSheet = String(s + 1);
+        wrapperEl._sheetKey = sheetKey;
+
+        const metaEl = document.createElement('div');
+        metaEl.className = 'sheet-meta';
+        const leftSpan = document.createElement('span');
+        leftSpan.textContent = leftText;
         const rightSpan = document.createElement('span');
         rightSpan.textContent = sideLabel;
         metaEl.append(leftSpan, rightSpan);
@@ -1162,28 +1523,10 @@
                 slotEl.appendChild(srcBadge);
               }
 
-              const tbContent = slotToolbarTemplate.content.cloneNode(true);
-              tbContent.querySelector('.btn-duplicate').addEventListener('click', () => {
-                Model.duplicateItem(doc, slotItem.uid);
-                workspaceChanged();
-              });
-              tbContent.querySelector('.btn-skip').addEventListener('click', () => {
-                Model.toggleHideItem(doc, slotItem.uid);
-                workspaceChanged();
-              });
-              tbContent.querySelector('.btn-blank').addEventListener('click', () => {
-                Model.insertBlankBefore(doc, slotItem.uid);
-                workspaceChanged();
-              });
-              overlayEl.appendChild(tbContent);
+              overlayEl.appendChild(slotToolbarTemplate.content.cloneNode(true));
             } else if (slotItem.type === 'blank') {
               slotEl.classList.add('is-skipped');
-              const tbContent = emptySlotToolbarTemplate.content.cloneNode(true);
-              tbContent.querySelector('.btn-remove-blank').addEventListener('click', () => {
-                Model.removeItem(doc, slotItem.uid);
-                workspaceChanged();
-              });
-              overlayEl.appendChild(tbContent);
+              overlayEl.appendChild(emptySlotToolbarTemplate.content.cloneNode(true));
             }
           } else {
             slotEl.classList.add('is-skipped');
@@ -1194,12 +1537,32 @@
         }
 
         wrapperEl.appendChild(sheetEl);
-        frag.appendChild(wrapperEl);
+        desiredNodes.push(wrapperEl);
       }
     }
 
     if (myToken !== renderToken) return;
-    previewContainer.replaceChildren(frag);
+
+    // Prefix-preserving DOM diff keeps untouched leading sheets attached
+    let cursorNode = previewContainer.firstElementChild;
+    for (let i = 0; i < desiredNodes.length; i++) {
+      const nextNode = desiredNodes[i];
+      if (cursorNode === nextNode) {
+        cursorNode = cursorNode.nextElementSibling;
+      } else {
+        previewContainer.insertBefore(nextNode, cursorNode || null);
+      }
+    }
+    while (cursorNode) {
+      const toRemove = cursorNode;
+      cursorNode = cursorNode.nextElementSibling;
+      toRemove.remove();
+    }
+
+    if (scrollAnchor) {
+      restorePreviewScrollAnchor(scrollAnchor);
+    }
+
     refreshExplorer(computedByDocId);
     updateSummaryUI(computedByDocId);
 
@@ -1209,8 +1572,9 @@
           if (myToken !== renderToken) return;
           for (const entry of entries) {
             if (entry.isIntersecting) {
-              pageLazyObserver.unobserve(entry.target);
               hydrateLazyImage(entry.target, myToken);
+            } else {
+              lazyRendererQueue.remove((job) => job.img === entry.target);
             }
           }
         }, {
@@ -1321,6 +1685,27 @@
       const srcDoc = await PDFDocument.load(new Uint8Array(srcEntry.buffer));
       checkExportCancelled();
 
+      // Reuse cached page view boxes where available; fetch uncached ones in batches of 8
+      const viewByPageIndex = new Map();
+      const missingIndices = new Set();
+      for (const variation of variations) {
+        const idx = Number(variation.split(':')[0]);
+        if (viewByPageIndex.has(idx) || missingIndices.has(idx)) continue;
+        const cached = pageBitmapCache.get(getCacheKey(srcId, idx));
+        if (cached && Array.isArray(cached.view) && cached.view.length === 4) {
+          viewByPageIndex.set(idx, cached.view);
+        } else {
+          missingIndices.add(idx);
+        }
+      }
+      const missingList = Array.from(missingIndices);
+      for (let i = 0; i < missingList.length; i += 8) {
+        const batch = missingList.slice(i, i + 8);
+        const pages = await Promise.all(batch.map((idx) => srcEntry.pdfDoc.getPage(idx + 1)));
+        pages.forEach((page, j) => viewByPageIndex.set(batch[j], page.view));
+      }
+      checkExportCancelled();
+
       const srcPages = [];
       const placements = [];
       for (const variation of variations) {
@@ -1328,10 +1713,9 @@
         const srcPage = srcDoc.getPage(idx);
         // A valid blank page can omit Contents. pdf-lib needs a stream to embed it.
         if (!srcPage.node.Contents()) srcPage.pushOperators();
-        const previewPage = await srcEntry.pdfDoc.getPage(idx + 1);
         srcPages.push(srcPage);
         placements.push(Model.getPdfPagePlacement(
-          previewPage.view, srcPage.getRotation().angle, rotation, cellW, cellH, globalScale, false
+          viewByPageIndex.get(idx), srcPage.getRotation().angle, rotation, cellW, cellH, globalScale, false
         ));
       }
 
@@ -1552,14 +1936,23 @@
     }
     try {
       const requestedAt = loadToken;
-      const cached = await cacheApi.get(LAST_FILES_CACHE_KEY);
+      const [cached, savedState] = await Promise.all([
+        cacheApi.get(LAST_FILES_CACHE_KEY),
+        cacheApi.get(WORKSPACE_STATE_CACHE_KEY)
+      ]);
       if (requestedAt !== loadToken) return;
       const restoreEntries = async (record, entries) => {
         const sources = entries.map((entry, index) => ({ ...entry, id: entry.id || `legacy_${index}` }));
-        const pending = workspaceJournal.newerThan(record.savedAt, sources);
+        let chosenState = record.workspaceState;
+        let chosenAt = record.savedAt || 0;
+        if (savedState?.workspaceState && (savedState.savedAt || 0) > chosenAt && canRestoreWorkspaceState(savedState.workspaceState, sources)) {
+          chosenState = savedState.workspaceState;
+          chosenAt = savedState.savedAt || 0;
+        }
+        const pending = workspaceJournal.newerThan(chosenAt, sources);
         await loadPdfEntries(sources, {
           fromCache: true,
-          workspaceState: pending || record.workspaceState,
+          workspaceState: pending || chosenState,
           recovering: Boolean(pending)
         });
       };
@@ -1699,14 +2092,14 @@
 
     gridColsInput.addEventListener('change', () => {
       const parsed = parseInt(gridColsInput.value, 10);
-      gridCols = Number.isFinite(parsed) ? clamp(parsed, 1, 6) : 2;
+      gridCols = Number.isFinite(parsed) ? clamp(parsed, 1, 6) : 1;
       gridColsInput.value = String(gridCols);
       syncPresetPills();
       scheduleRender(0);
     });
     gridRowsInput.addEventListener('change', () => {
       const parsed = parseInt(gridRowsInput.value, 10);
-      gridRows = Number.isFinite(parsed) ? clamp(parsed, 1, 6) : 2;
+      gridRows = Number.isFinite(parsed) ? clamp(parsed, 1, 6) : 1;
       gridRowsInput.value = String(gridRows);
       syncPresetPills();
       scheduleRender(0);
@@ -1760,6 +2153,48 @@
     btnDeletePreset.addEventListener('click', () => {
       const name = presetNameInput.value.trim();
       if (name && window.confirm(`プリセット「${name}」を削除しますか？`)) deletePreset(name);
+    });
+
+    if (btnResetSettings) {
+      btnResetSettings.addEventListener('click', resetSettingsToDefaults);
+    }
+
+    if (btnSelHide) {
+      btnSelHide.addEventListener('click', () => executeBatchAction('hide'));
+    }
+    if (btnSelRestore) {
+      btnSelRestore.addEventListener('click', () => executeBatchAction('restore'));
+    }
+    if (btnSelClear) {
+      btnSelClear.addEventListener('click', () => handleSelectionChange(new Set(), null));
+    }
+
+    // Delegated click handler for preview slot toolbar actions
+    previewContainer.addEventListener('click', (e) => {
+      const btn = e.target.closest('.tool-btn');
+      if (!btn) return;
+      const slotEl = btn.closest('.slot');
+      if (!slotEl) return;
+      const docId = slotEl.dataset.docId;
+      const uid = slotEl.dataset.itemUid;
+      if (!docId || !uid) return;
+      const doc = documents.find((d) => d.id === docId);
+      if (!doc) return;
+      if (btn.classList.contains('btn-duplicate')) {
+        Model.duplicateItem(doc, uid);
+        workspaceChanged();
+      } else if (btn.classList.contains('btn-skip')) {
+        Model.toggleHideItem(doc, uid);
+        workspaceChanged();
+      } else if (btn.classList.contains('btn-blank')) {
+        Model.insertBlankBefore(doc, uid);
+        workspaceChanged();
+      } else if (btn.classList.contains('btn-remove-blank')) {
+        Model.removeItem(doc, uid);
+        pruneSelectedUids();
+        pruneUnusedSources();
+        workspaceChanged();
+      }
     });
 
     btnRestoreAll.addEventListener('click', () => {
@@ -1825,6 +2260,15 @@
         gridRows,
         paperSize,
         orientation,
+        marginMm,
+        globalPaddingMm,
+        cellGapMm,
+        globalScale,
+        dividerMode,
+        printPageNumbers,
+        pageRangeStr,
+        uiZoom,
+        selectedItemUids: Array.from(selectedItemUids),
         cacheStatusText
       }),
       createFinalPdfBlob

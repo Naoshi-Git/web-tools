@@ -1,5 +1,5 @@
 /**
- * N-in-1 PDF Explorer & Sheet Grouping Data Model (v2.8.0)
+ * N-in-1 PDF Explorer & Sheet Grouping Data Model (v2.9.0)
  * Pure, framework-free state helpers shared by the browser UI and Node unit tests.
  *
  * Design invariant:
@@ -598,6 +598,88 @@
     return removed;
   }
 
+  function toUidSet(uidSet) {
+    return uidSet instanceof Set ? uidSet : new Set(uidSet || []);
+  }
+
+  function setItemsHidden(documents, uidSet, hidden) {
+    const targets = toUidSet(uidSet);
+    if (!Array.isArray(documents) || targets.size === 0) return 0;
+    const nextHidden = Boolean(hidden);
+    let count = 0;
+    for (const doc of documents) {
+      if (!doc || !Array.isArray(doc.items)) continue;
+      for (const item of doc.items) {
+        if (targets.has(item.uid) && Boolean(item.isHidden) !== nextHidden) {
+          item.isHidden = nextHidden;
+          count++;
+        }
+      }
+    }
+    return count;
+  }
+
+  function rotateItems(documents, uidSet, delta = 90) {
+    const targets = toUidSet(uidSet);
+    if (!Array.isArray(documents) || targets.size === 0 || delta % 90 !== 0) return 0;
+    let count = 0;
+    for (const doc of documents) {
+      if (!doc || !Array.isArray(doc.items)) continue;
+      for (const item of doc.items) {
+        if (targets.has(item.uid) && item.type === 'page') {
+          item.rotation = normalizeRotation((item.rotation || 0) + delta);
+          count++;
+        }
+      }
+    }
+    return count;
+  }
+
+  function duplicateItems(documents, uidSet) {
+    const targets = toUidSet(uidSet);
+    const created = [];
+    if (!Array.isArray(documents) || targets.size === 0) return created;
+    for (const doc of documents) {
+      if (!doc || !Array.isArray(doc.items)) continue;
+      for (let i = doc.items.length - 1; i >= 0; i--) {
+        const src = doc.items[i];
+        if (!targets.has(src.uid) || src.type !== 'page') continue;
+        const copy = {
+          uid: nextUid('dup'),
+          type: 'page',
+          pageIndex: src.pageIndex,
+          originalOrder: src.originalOrder,
+          sourceDocId: src.sourceDocId || doc.id,
+          sourceDocName: src.sourceDocName || doc.name,
+          isHidden: false,
+          isDuplicate: true,
+          isA3Full: Boolean(src.isA3Full),
+          rotation: src.rotation || 0
+        };
+        doc.items.splice(i + 1, 0, copy);
+        created.push(copy);
+      }
+    }
+    return created;
+  }
+
+  function removeRemovableItems(documents, uidSet) {
+    const targets = toUidSet(uidSet);
+    if (!Array.isArray(documents) || targets.size === 0) return 0;
+    let count = 0;
+    for (const doc of documents) {
+      if (!doc || !Array.isArray(doc.items)) continue;
+      for (let i = doc.items.length - 1; i >= 0; i--) {
+        const item = doc.items[i];
+        if (targets.has(item.uid) && (item.type === 'blank' || item.isDuplicate === true)) {
+          doc.items.splice(i, 1);
+          count++;
+        }
+      }
+    }
+    return count;
+  }
+
   function matchesSearchQuery(text, query) {
     const q = String(query || '').trim().toLowerCase();
     if (!q) return true;
@@ -629,6 +711,10 @@
     insertBlankBefore,
     duplicateItem,
     removeItem,
+    setItemsHidden,
+    rotateItems,
+    duplicateItems,
+    removeRemovableItems,
     matchesSearchQuery
   };
 });

@@ -1,8 +1,9 @@
 /**
- * N-in-1 PDF Obsidian-Inspired Explorer Tree Renderer (v2.8.0)
+ * N-in-1 PDF Obsidian-Inspired Explorer Tree Renderer (v2.9.0)
  * - In N-up mode (slotsPerSheet >= 2): 3-level hierarchy (PDF > Sheet > Page)
  * - In 1-up mode (slotsPerSheet === 1): Flat 2-level hierarchy (PDF > Page)
  * - Supports cross-PDF page drag-and-drop with source-origin pills
+ * - Supports multi-select (Ctrl/Cmd, Shift range, Ctrl/Cmd+A) and context menu batch actions
  */
 (function (root) {
   'use strict';
@@ -25,9 +26,86 @@
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>'
   };
 
+  // Pre-parse SVG templates once to avoid repeated innerHTML parsing during tree rebuilds
+  const ICON_TEMPLATES = new Map();
+  if (typeof document !== 'undefined') {
+    for (const [name, svg] of Object.entries(ICONS)) {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = svg;
+      ICON_TEMPLATES.set(name, tpl);
+    }
+  }
+
+  function appendIcon(el, name) {
+    const tpl = ICON_TEMPLATES.get(name);
+    if (tpl) {
+      el.appendChild(tpl.content.cloneNode(true));
+    } else if (ICONS[name]) {
+      el.innerHTML = ICONS[name];
+    }
+  }
+
   let dragPayload = null;
   let dragCollapseSnapshot = null;
   let dropTarget = null;
+  let activeContextMenu = null;
+  let activeContextCleanup = null;
+  const containerCtxMap = new WeakMap();
+  const boundContainers = new WeakSet();
+
+  function closeContextMenu() {
+    if (activeContextCleanup) {
+      activeContextCleanup();
+      activeContextCleanup = null;
+    }
+    if (activeContextMenu) {
+      activeContextMenu.remove();
+      activeContextMenu = null;
+    }
+  }
+
+  function toUidSet(value) {
+    if (value instanceof Set) return value;
+    return new Set(value || []);
+  }
+
+  function syncSelectionClasses(container, selectedKey, selectedItemUids, selectionAnchorUid) {
+    if (!container) return;
+    const ctx = containerCtxMap.get(container);
+    if (ctx) {
+      ctx.selectedKey = selectedKey;
+      ctx.selectedItemUids = selectedItemUids;
+      if (selectionAnchorUid !== undefined) ctx.selectionAnchorUid = selectionAnchorUid;
+    }
+    const selectedSet = toUidSet(selectedItemUids);
+    const isMulti = selectedSet.size >= 2;
+    const rows = container.querySelectorAll('.n1-exp-row');
+    for (const row of rows) {
+      if (row.classList.contains('is-item')) {
+        const uid = row.dataset.itemUid;
+        const inSet = Boolean(uid && selectedSet.has(uid));
+        row.classList.toggle('is-multi-selected', isMulti && inSet);
+        row.classList.toggle('is-selected', !isMulti && (selectedKey === `item:${uid}` || inSet));
+      } else if (row.classList.contains('is-sheet')) {
+        row.classList.toggle('is-selected', selectedKey === `sheet:${row.dataset.docId}:${row.dataset.sheetIdx}`);
+        row.classList.remove('is-multi-selected');
+      } else if (row.classList.contains('is-doc')) {
+        row.classList.toggle('is-selected', selectedKey === `doc:${row.dataset.docId}`);
+        row.classList.remove('is-multi-selected');
+      }
+    }
+  }
+
+  function collectDescendantItemUids(rowEl) {
+    const node = rowEl?.parentElement;
+    if (!node) return [];
+    const items = node.querySelectorAll('.n1-exp-row.is-item');
+    const uids = [];
+    for (const el of items) {
+      if (el.dataset.itemUid) uids.push(el.dataset.itemUid);
+    }
+    return uids;
+  }
 
   function collapseForDrag(container, payload) {
     if (!container || !payload) return;
@@ -76,15 +154,16 @@
     return `${base.slice(0, maxLen - 1)}…`;
   }
 
-  function createActionButton(svg, title, className, onClick, disabled = false) {
+  function createActionButton(iconName, title, className, onClick, disabled = false) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `n1-exp-act${className ? ` ${className}` : ''}`;
     btn.title = title;
     btn.setAttribute('aria-label', title);
     btn.disabled = disabled;
-    btn.innerHTML = svg;
+    appendIcon(btn, iconName);
     btn.addEventListener('click', (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
       e.stopPropagation();
       onClick();
     });
@@ -101,6 +180,7 @@
     rowEl.draggable = true;
 
     rowEl.addEventListener('dragstart', (e) => {
+      closeContextMenu();
       dragPayload = payload;
       dropTarget = null;
       rowEl.classList.add('is-dragging');
@@ -170,11 +250,181 @@
       .filter((row) => !row.closest('.n1-exp-children.collapsed'));
   }
 
+  function summarizeSelection(documents, selectedSet) {
+    let totalCount = 0;
+    let visibleCount = 0;
+    let hiddenCount = 0;
+    let pageCount = 0;
+    let removableCount = 0;
+    let singleLabel = '';
+    const orderedUids = [];
+
+    for (const doc of documents || []) {
+      for (const item of doc.items || []) {
+        if (!selectedSet.has(item.uid)) continue;
+        totalCount++;
+        orderedUids.push(item.uid);
+        if (item.isHidden) hiddenCount++;
+        else visibleCount++;
+        if (item.type === 'page') pageCount++;
+        if (item.type === 'blank' || item.isDuplicate === true) removableCount++;
+        if (totalCount === 1) {
+          singleLabel = item.type === 'blank' ? '空白頁' : `P.${item.pageIndex + 1}`;
+        }
+      }
+    }
+    return { totalCount, visibleCount, hiddenCount, pageCount, removableCount, singleLabel, orderedUids };
+  }
+
+  function openContextMenu(container, ctx, clientX, clientY, selectedSet) {
+    closeContextMenu();
+    const { documents, callbacks } = ctx;
+    if (typeof callbacks?.onBatchAction !== 'function') return;
+
+    const stats = summarizeSelection(documents, selectedSet);
+    if (stats.totalCount === 0) return;
+
+    const menu = document.createElement('div');
+    menu.className = 'n1-exp-context-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', '選択項目の操作');
+
+    const header = document.createElement('div');
+    header.className = 'n1-ctx-header';
+    header.textContent = stats.totalCount === 1 ? stats.singleLabel : `${stats.totalCount}件を選択中`;
+    menu.appendChild(header);
+
+    function addItem(iconName, label, count, extraClass, onSelect) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `n1-ctx-item${extraClass ? ` ${extraClass}` : ''}`;
+      btn.setAttribute('role', 'menuitem');
+
+      const left = document.createElement('span');
+      left.className = 'n1-ctx-item-left';
+      if (iconName) {
+        const iconSpan = document.createElement('span');
+        iconSpan.className = 'n1-ctx-icon';
+        appendIcon(iconSpan, iconName);
+        left.appendChild(iconSpan);
+      }
+      const textSpan = document.createElement('span');
+      textSpan.textContent = label;
+      left.appendChild(textSpan);
+      btn.appendChild(left);
+
+      if (count !== null && count !== undefined) {
+        const badge = document.createElement('span');
+        badge.className = 'n1-ctx-count';
+        badge.textContent = String(count);
+        btn.appendChild(badge);
+      }
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeContextMenu();
+        onSelect();
+      });
+      menu.appendChild(btn);
+    }
+
+    const uids = new Set(stats.orderedUids);
+    if (stats.visibleCount > 0) {
+      addItem('eyeOff', '非表示（除外）する', stats.visibleCount, 'is-danger', () => callbacks.onBatchAction('hide', uids));
+    }
+    if (stats.hiddenCount > 0) {
+      addItem('eye', '表示（復元）する', stats.hiddenCount, '', () => callbacks.onBatchAction('restore', uids));
+    }
+    if (stats.pageCount > 0) {
+      addItem('rotate', '90°回転', stats.pageCount, '', () => callbacks.onBatchAction('rotate', uids));
+      addItem('duplicate', '複製', stats.pageCount, '', () => callbacks.onBatchAction('duplicate', uids));
+    }
+    if (stats.removableCount > 0) {
+      addItem('trash', '空白・複製を削除', stats.removableCount, 'is-danger', () => callbacks.onBatchAction('remove', uids));
+    }
+
+    const sep = document.createElement('div');
+    sep.className = 'n1-ctx-sep';
+    sep.setAttribute('role', 'separator');
+    menu.appendChild(sep);
+
+    addItem(null, '選択を解除', null, '', () => {
+      if (typeof callbacks.onSelectionChange === 'function') {
+        callbacks.onSelectionChange(new Set(), null);
+      }
+    });
+
+    document.body.appendChild(menu);
+    const rect = menu.getBoundingClientRect();
+    const pad = 8;
+    const left = Math.max(pad, Math.min(clientX, window.innerWidth - rect.width - pad));
+    const top = Math.max(pad, Math.min(clientY, window.innerHeight - rect.height - pad));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+
+    const onPointerDown = (e) => {
+      if (!menu.contains(e.target)) closeContextMenu();
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeContextMenu();
+      }
+    };
+    const onScrollOrResize = () => closeContextMenu();
+
+    activeContextMenu = menu;
+    activeContextCleanup = () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      container.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    container.addEventListener('scroll', onScrollOrResize, { passive: true, capture: true });
+    window.addEventListener('resize', onScrollOrResize);
+  }
+
   function handleTreeKey(event) {
-    const row = event.target;
-    if (!row.matches('.n1-exp-row') || event.altKey || event.ctrlKey || event.metaKey) return;
-    const rows = visibleTreeRows(event.currentTarget);
-    const index = rows.indexOf(row);
+    const container = event.currentTarget;
+    const ctx = containerCtxMap.get(container);
+    const targetEl = event.target;
+    const isInput = targetEl && (targetEl.tagName === 'INPUT' || targetEl.tagName === 'TEXTAREA' || targetEl.isContentEditable);
+
+    if (event.key === 'Escape') {
+      if (activeContextMenu) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeContextMenu();
+        return;
+      }
+      if (ctx?.selectedItemUids && ctx.selectedItemUids.size > 0 && typeof ctx.callbacks?.onSelectionChange === 'function') {
+        event.preventDefault();
+        event.stopPropagation();
+        ctx.callbacks.onSelectionChange(new Set(), null);
+        return;
+      }
+      return;
+    }
+
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !isInput && (event.key === 'a' || event.key === 'A')) {
+      if (typeof ctx?.callbacks?.onSelectionChange === 'function') {
+        const itemRows = visibleTreeRows(container).filter((r) => r.classList.contains('is-item') && r.dataset.itemUid);
+        if (itemRows.length > 0) {
+          event.preventDefault();
+          const allUids = new Set(itemRows.map((r) => r.dataset.itemUid));
+          ctx.callbacks.onSelectionChange(allUids, itemRows[0].dataset.itemUid);
+        }
+      }
+      return;
+    }
+
+    if (!targetEl.matches || !targetEl.matches('.n1-exp-row') || event.altKey || event.ctrlKey || event.metaKey) return;
+    const rows = visibleTreeRows(container);
+    const index = rows.indexOf(targetEl);
     let target;
     switch (event.key) {
       case 'ArrowDown': target = rows[index + 1]; break;
@@ -182,19 +432,72 @@
       case 'Home': target = rows[0]; break;
       case 'End': target = rows.at(-1); break;
       case 'ArrowRight':
-        if (row.getAttribute('aria-expanded') === 'false') row.querySelector('.n1-exp-chevron')?.click();
-        else target = row.parentElement.querySelector(':scope > .n1-exp-children:not(.collapsed) .n1-exp-row');
+        if (targetEl.getAttribute('aria-expanded') === 'false') targetEl.querySelector('.n1-exp-chevron')?.click();
+        else target = targetEl.parentElement.querySelector(':scope > .n1-exp-children:not(.collapsed) .n1-exp-row');
         break;
       case 'ArrowLeft':
-        if (row.getAttribute('aria-expanded') === 'true') row.querySelector('.n1-exp-chevron')?.click();
-        else target = row.parentElement.closest('.n1-exp-children')?.previousElementSibling;
+        if (targetEl.getAttribute('aria-expanded') === 'true') targetEl.querySelector('.n1-exp-chevron')?.click();
+        else target = targetEl.parentElement.closest('.n1-exp-children')?.previousElementSibling;
         break;
       case 'Enter':
-      case ' ': row.click(); break;
+      case ' ': targetEl.click(); break;
       default: return;
     }
     event.preventDefault();
     target?.focus();
+  }
+
+  function bindContainerEvents(container) {
+    if (boundContainers.has(container)) return;
+    boundContainers.add(container);
+
+    container.addEventListener('keydown', handleTreeKey);
+
+    // Prevent browser text selection flash on Shift+click range selection
+    container.addEventListener('mousedown', (e) => {
+      if (e.shiftKey && e.target.closest('.n1-exp-row.is-item')) {
+        e.preventDefault();
+      }
+    });
+
+    container.addEventListener('contextmenu', (e) => {
+      const ctx = containerCtxMap.get(container);
+      if (!ctx || typeof ctx.callbacks?.onBatchAction !== 'function') return;
+      const row = e.target.closest('.n1-exp-row');
+      if (!row || !container.contains(row)) return;
+      e.preventDefault();
+
+      const currentSet = toUidSet(ctx.selectedItemUids);
+      let nextSet = currentSet;
+      let nextAnchor = ctx.selectionAnchorUid || null;
+
+      if (row.classList.contains('is-item')) {
+        const uid = row.dataset.itemUid;
+        if (!uid) return;
+        if (!currentSet.has(uid)) {
+          nextSet = new Set([uid]);
+          nextAnchor = uid;
+          if (typeof ctx.callbacks.onSelectionChange === 'function') {
+            ctx.callbacks.onSelectionChange(nextSet, nextAnchor);
+          }
+        }
+      } else if (row.classList.contains('is-sheet') || row.classList.contains('is-doc')) {
+        const uids = collectDescendantItemUids(row);
+        if (uids.length === 0) return;
+        if (!uids.some((u) => currentSet.has(u))) {
+          nextSet = new Set(uids);
+          nextAnchor = uids[0];
+          if (typeof ctx.callbacks.onSelectionChange === 'function') {
+            ctx.callbacks.onSelectionChange(nextSet, nextAnchor);
+          }
+        }
+      } else {
+        return;
+      }
+
+      const freshCtx = containerCtxMap.get(container) || ctx;
+      openContextMenu(container, freshCtx, e.clientX, e.clientY, nextSet);
+    });
   }
 
   function chooseDestination(container, destinations, onMove) {
@@ -314,31 +617,59 @@
       a3Mode = false,
       searchQuery,
       selectedKey,
+      selectedItemUids,
       formatBytes,
       callbacks
     } = ctx;
 
-    container.onkeydown = handleTreeKey;
+    bindContainerEvents(container);
+    containerCtxMap.set(container, ctx);
+
+    const prevScrollTop = container.scrollTop;
+    const prevScrollLeft = container.scrollLeft;
     const focusedRow = container.contains(document.activeElement)
       ? document.activeElement.closest('.n1-exp-row')
       : null;
     const focusedControl = focusedRow ? document.activeElement.getAttribute('aria-label') : null;
 
     if (documents.length === 0) {
+      closeContextMenu();
       container.innerHTML = '<div class="n1-drawer-empty">PDFを読み込むとエクスプローラーに階層表示されます</div>';
       return;
     }
 
+    const selectedSet = toUidSet(selectedItemUids);
+    const isMulti = selectedSet.size >= 2;
+    const hasMultiSelect = typeof callbacks?.onSelectionChange === 'function';
     const isFlat1Up = !a3Mode && Math.max(1, parseInt(slotsPerSheet, 10) || 1) === 1;
     const q = String(searchQuery || '').trim().toLowerCase();
     const frag = document.createDocumentFragment();
     let matchedAny = false;
 
+    function toggleGroupSelection(rowEl) {
+      const liveCtx = containerCtxMap.get(container) || ctx;
+      const uids = collectDescendantItemUids(rowEl);
+      if (uids.length === 0) return;
+      const next = new Set(toUidSet(liveCtx.selectedItemUids));
+      if (next.size === 0 && liveCtx.selectedKey?.startsWith('item:')) {
+        next.add(liveCtx.selectedKey.slice(5));
+      }
+      const allSelected = uids.every((uid) => next.has(uid));
+      if (allSelected) {
+        for (const uid of uids) next.delete(uid);
+      } else {
+        for (const uid of uids) next.add(uid);
+      }
+      callbacks.onSelectionChange(next, uids[0]);
+    }
+
     function buildItemRow(doc, entry, sheetIdxForSelect) {
       const it = entry.item;
       const itemRow = document.createElement('div');
       const rowClasses = ['n1-exp-row', 'is-item'];
-      if (selectedKey === `item:${it.uid}`) rowClasses.push('is-selected');
+      const inSet = selectedSet.has(it.uid);
+      if (isMulti && inSet) rowClasses.push('is-multi-selected');
+      else if (!isMulti && (selectedKey === `item:${it.uid}` || inSet)) rowClasses.push('is-selected');
       if (entry.isHidden || entry.isRangeExcluded) rowClasses.push('is-item-hidden');
       itemRow.className = rowClasses.join(' ');
       itemRow.setAttribute('role', 'treeitem');
@@ -349,7 +680,7 @@
 
       const itemGrip = document.createElement('span');
       itemGrip.className = 'n1-exp-grip';
-      itemGrip.innerHTML = ICONS.grip;
+      appendIcon(itemGrip, 'grip');
       itemGrip.title = 'ドラッグしてページ順序・所属PDFを変更';
 
       const itemIcon = document.createElement('span');
@@ -360,7 +691,7 @@
 
       if (entry.isHidden) {
         itemIcon.className = 'n1-exp-icon is-hidden';
-        itemIcon.innerHTML = ICONS.eyeOff;
+        appendIcon(itemIcon, 'eyeOff');
         itemLabel.textContent = it.type === 'blank' ? '空白頁' : `P.${it.pageIndex + 1}`;
         const p = document.createElement('span');
         p.className = 'n1-exp-pill is-hidden';
@@ -368,7 +699,7 @@
         pills.push(p);
       } else if (it.type === 'blank') {
         itemIcon.className = 'n1-exp-icon is-blank';
-        itemIcon.innerHTML = ICONS.blank;
+        appendIcon(itemIcon, 'blank');
         itemLabel.textContent = '空白頁';
         const p = document.createElement('span');
         p.className = 'n1-exp-pill is-blank';
@@ -376,7 +707,7 @@
         pills.push(p);
       } else if (it.isDuplicate || entry.copyNumber > 1) {
         itemIcon.className = 'n1-exp-icon is-duplicate';
-        itemIcon.innerHTML = ICONS.duplicate;
+        appendIcon(itemIcon, 'duplicate');
         itemLabel.textContent = `P.${it.pageIndex + 1}`;
         const p = document.createElement('span');
         p.className = 'n1-exp-pill is-dup';
@@ -384,7 +715,7 @@
         pills.push(p);
       } else {
         itemIcon.className = 'n1-exp-icon is-page';
-        itemIcon.innerHTML = ICONS.page;
+        appendIcon(itemIcon, 'page');
         itemLabel.textContent = `P.${it.pageIndex + 1}`;
       }
 
@@ -422,20 +753,20 @@
       itemActions.className = 'n1-exp-actions';
 
       itemActions.appendChild(
-        createActionButton(ICONS.up, '上に移動', '', () => callbacks.onMoveItemOffset(doc, it.uid, -1), entry.itemIndex === 0)
+        createActionButton('up', '上に移動', '', () => callbacks.onMoveItemOffset(doc, it.uid, -1), entry.itemIndex === 0)
       );
       itemActions.appendChild(
-        createActionButton(ICONS.down, '下に移動', '', () => callbacks.onMoveItemOffset(doc, it.uid, 1), entry.itemIndex === doc.items.length - 1)
+        createActionButton('down', '下に移動', '', () => callbacks.onMoveItemOffset(doc, it.uid, 1), entry.itemIndex === doc.items.length - 1)
       );
 
       if (it.type === 'page') {
-        const rotateButton = createActionButton(ICONS.rotate, '90°回転', '', () => callbacks.onRotateItem(doc, it.uid));
+        const rotateButton = createActionButton('rotate', '90°回転', '', () => callbacks.onRotateItem(doc, it.uid));
         rotateButton.dataset.action = 'rotate';
         itemActions.append(rotateButton);
         if (a3Mode && typeof callbacks.onToggleA3Full === 'function') {
           itemActions.appendChild(
             createActionButton(
-              ICONS.expandA3,
+              'expandA3',
               it.isA3Full ? 'A4 (2面) に戻す' : 'A3全画面に切替',
               it.isA3Full ? 'is-active' : '',
               () => callbacks.onToggleA3Full(doc, it.uid)
@@ -443,14 +774,14 @@
           );
         }
         itemActions.appendChild(
-          createActionButton(ICONS.duplicate, 'このページを複製', '', () => callbacks.onDuplicateItem(doc, it.uid))
+          createActionButton('duplicate', 'このページを複製', '', () => callbacks.onDuplicateItem(doc, it.uid))
         );
         itemActions.appendChild(
-          createActionButton(ICONS.plusBlank, '前に空白頁を挿入', '', () => callbacks.onInsertBlank(doc, it.uid))
+          createActionButton('plusBlank', '前に空白頁を挿入', '', () => callbacks.onInsertBlank(doc, it.uid))
         );
         itemActions.appendChild(
           createActionButton(
-            entry.isHidden ? ICONS.eye : ICONS.eyeOff,
+            entry.isHidden ? 'eye' : 'eyeOff',
             entry.isHidden ? 'このページを復元 (表示)' : 'このページを除外 (非表示)',
             entry.isHidden ? '' : 'is-danger',
             () => callbacks.onToggleHideItem(doc, it.uid)
@@ -458,23 +789,60 @@
         );
         if (it.isDuplicate) {
           itemActions.appendChild(
-            createActionButton(ICONS.trash, '複製ページを削除', 'is-danger', () => callbacks.onRemoveItem(doc, it.uid))
+            createActionButton('trash', '複製ページを削除', 'is-danger', () => callbacks.onRemoveItem(doc, it.uid))
           );
         }
       } else if (it.type === 'blank') {
         itemActions.appendChild(
-          createActionButton(ICONS.trash, '空白頁を削除', 'is-danger', () => callbacks.onRemoveItem(doc, it.uid))
+          createActionButton('trash', '空白頁を削除', 'is-danger', () => callbacks.onRemoveItem(doc, it.uid))
         );
       }
       if (documents.length > 1) {
-        itemActions.append(createActionButton(ICONS.pdf, '別のPDFに移動', '', () => {
+        itemActions.append(createActionButton('pdf', '別のPDFに移動', '', () => {
           chooseDestination(container, documents.filter((target) => target.id !== doc.id),
             (targetId) => callbacks.onAppendItemToDoc(doc.id, it.uid, targetId));
         }));
       }
 
       itemRow.append(itemGrip, itemIcon, itemLabel, ...pills, itemActions);
-      itemRow.addEventListener('click', () => {
+      itemRow.addEventListener('click', (e) => {
+        const liveCtx = containerCtxMap.get(container) || ctx;
+        const isToggle = e.ctrlKey || e.metaKey;
+        const isRange = e.shiftKey;
+
+        if (hasMultiSelect && isRange) {
+          e.preventDefault();
+          const visibleItems = visibleTreeRows(container).filter((r) => r.classList.contains('is-item') && r.dataset.itemUid);
+          const anchorUid = liveCtx.selectionAnchorUid
+            || (liveCtx.selectedKey?.startsWith('item:') ? liveCtx.selectedKey.slice(5) : it.uid);
+          const startIdx = visibleItems.findIndex((r) => r.dataset.itemUid === anchorUid);
+          const endIdx = visibleItems.findIndex((r) => r.dataset.itemUid === it.uid);
+          const next = isToggle ? new Set(toUidSet(liveCtx.selectedItemUids)) : new Set();
+          if (startIdx === -1 || endIdx === -1) {
+            next.add(it.uid);
+          } else {
+            const from = Math.min(startIdx, endIdx);
+            const to = Math.max(startIdx, endIdx);
+            for (let i = from; i <= to; i++) next.add(visibleItems[i].dataset.itemUid);
+          }
+          callbacks.onSelectionChange(next, anchorUid);
+          return;
+        }
+
+        if (hasMultiSelect && isToggle) {
+          const next = new Set(toUidSet(liveCtx.selectedItemUids));
+          if (next.size === 0 && liveCtx.selectedKey?.startsWith('item:')) {
+            next.add(liveCtx.selectedKey.slice(5));
+          }
+          if (next.has(it.uid)) next.delete(it.uid);
+          else next.add(it.uid);
+          callbacks.onSelectionChange(next, it.uid);
+          return;
+        }
+
+        if (hasMultiSelect) {
+          callbacks.onSelectionChange(new Set([it.uid]), it.uid);
+        }
         const selector = (!entry.isHidden && !entry.isRangeExcluded)
           ? `[data-item-uid="${it.uid}"]`
           : `#sheet-${doc.id}-${sheetIdxForSelect}`;
@@ -547,21 +915,16 @@
       docChevron.type = 'button';
       docChevron.className = `n1-exp-chevron${(doc.expanded || q) ? ' is-open' : ''}`;
       docChevron.setAttribute('aria-label', 'PDFを展開/折りたたみ');
-      docChevron.innerHTML = ICONS.chevron;
-      docChevron.addEventListener('click', (e) => {
-        e.stopPropagation();
-        doc.expanded = !doc.expanded;
-        callbacks.onTreeChanged();
-      });
+      appendIcon(docChevron, 'chevron');
 
       const docGrip = document.createElement('span');
       docGrip.className = 'n1-exp-grip';
-      docGrip.innerHTML = ICONS.grip;
+      appendIcon(docGrip, 'grip');
       docGrip.title = 'ドラッグしてPDFの順序を変更';
 
       const docIcon = document.createElement('span');
       docIcon.className = 'n1-exp-icon is-pdf';
-      docIcon.innerHTML = ICONS.pdf;
+      appendIcon(docIcon, 'pdf');
 
       const docLabel = document.createElement('span');
       docLabel.className = 'n1-exp-label';
@@ -578,17 +941,24 @@
       const docActions = document.createElement('span');
       docActions.className = 'n1-exp-actions';
       docActions.appendChild(
-        createActionButton(ICONS.up, 'PDFを上に移動', '', () => callbacks.onMoveDoc(docIdx, docIdx - 1, 'before'), docIdx === 0)
+        createActionButton('up', 'PDFを上に移動', '', () => callbacks.onMoveDoc(docIdx, docIdx - 1, 'before'), docIdx === 0)
       );
       docActions.appendChild(
-        createActionButton(ICONS.down, 'PDFを下に移動', '', () => callbacks.onMoveDoc(docIdx, docIdx + 1, 'after'), docIdx === documents.length - 1)
+        createActionButton('down', 'PDFを下に移動', '', () => callbacks.onMoveDoc(docIdx, docIdx + 1, 'after'), docIdx === documents.length - 1)
       );
       docActions.appendChild(
-        createActionButton(ICONS.trash, 'このPDFを削除', 'is-danger', () => callbacks.onRemoveDoc(doc.id))
+        createActionButton('trash', 'このPDFを削除', 'is-danger', () => callbacks.onRemoveDoc(doc.id))
       );
 
       docRow.append(docChevron, docGrip, docIcon, docLabel, docMeta, docActions);
-      docRow.addEventListener('click', () => {
+      docRow.addEventListener('click', (e) => {
+        if (hasMultiSelect && (e.ctrlKey || e.metaKey)) {
+          toggleGroupSelection(docRow);
+          return;
+        }
+        if (hasMultiSelect) {
+          callbacks.onSelectionChange(new Set(), null);
+        }
         callbacks.onSelect(`doc:${doc.id}`, `[data-doc-section="${doc.id}"], #sheet-${doc.id}-0`);
       });
 
@@ -615,6 +985,18 @@
       const docChildren = document.createElement('div');
       docChildren.className = `n1-exp-children${(doc.expanded || q) ? '' : ' collapsed'}`;
       docChildren.setAttribute('role', 'group');
+
+      docChevron.addEventListener('click', (e) => {
+        e.stopPropagation();
+        doc.expanded = !doc.expanded;
+        if (q) {
+          callbacks.onTreeChanged();
+          return;
+        }
+        docChildren.classList.toggle('collapsed', !doc.expanded);
+        docChevron.classList.toggle('is-open', doc.expanded);
+        docRow.setAttribute('aria-expanded', String(doc.expanded));
+      });
 
       if (isFlat1Up) {
         visibleSheetDescriptors.forEach(({ sheet, entries }) => {
@@ -647,21 +1029,16 @@
           sheetChevron.type = 'button';
           sheetChevron.className = `n1-exp-chevron${isSheetOpen ? ' is-open' : ''}`;
           sheetChevron.setAttribute('aria-label', 'シートを展開/折りたたみ');
-          sheetChevron.innerHTML = ICONS.chevron;
-          sheetChevron.addEventListener('click', (e) => {
-            e.stopPropagation();
-            doc.sheetExpanded[sIdx] = !isSheetOpen;
-            callbacks.onTreeChanged();
-          });
+          appendIcon(sheetChevron, 'chevron');
 
           const sheetGrip = document.createElement('span');
           sheetGrip.className = 'n1-exp-grip';
-          sheetGrip.innerHTML = ICONS.grip;
+          appendIcon(sheetGrip, 'grip');
           sheetGrip.title = 'ドラッグしてシートの順序を変更';
 
           const sheetIcon = document.createElement('span');
           sheetIcon.className = 'n1-exp-icon is-sheet';
-          sheetIcon.innerHTML = ICONS.sheet;
+          appendIcon(sheetIcon, 'sheet');
 
           const origNo = sheet.originalSheetNo || (sIdx + 1);
           const sheetLabel = document.createElement('span');
@@ -685,10 +1062,10 @@
           const sheetActions = document.createElement('span');
           sheetActions.className = 'n1-exp-actions';
           sheetActions.appendChild(
-            createActionButton(ICONS.up, 'シートを上に移動', '', () => callbacks.onMoveSheet(doc, sIdx, sIdx - 1, 'before'), sIdx === 0)
+            createActionButton('up', 'シートを上に移動', '', () => callbacks.onMoveSheet(doc, sIdx, sIdx - 1, 'before'), sIdx === 0)
           );
           sheetActions.appendChild(
-            createActionButton(ICONS.down, 'シートを下に移動', '', () => callbacks.onMoveSheet(doc, sIdx, sIdx + 1, 'after'), sIdx === totalSheetsInDoc - 1)
+            createActionButton('down', 'シートを下に移動', '', () => callbacks.onMoveSheet(doc, sIdx, sIdx + 1, 'after'), sIdx === totalSheetsInDoc - 1)
           );
 
           const sheetPills = [];
@@ -707,7 +1084,14 @@
             sheetPills.push(pill);
           }
           sheetRow.append(sheetChevron, sheetGrip, sheetIcon, sheetLabel, ...sheetPills, sheetMeta, sheetActions);
-          sheetRow.addEventListener('click', () => {
+          sheetRow.addEventListener('click', (e) => {
+            if (hasMultiSelect && (e.ctrlKey || e.metaKey)) {
+              toggleGroupSelection(sheetRow);
+              return;
+            }
+            if (hasMultiSelect) {
+              callbacks.onSelectionChange(new Set(), null);
+            }
             callbacks.onSelect(`sheet:${doc.id}:${sIdx}`, `#sheet-${doc.id}-${sIdx}`);
           });
 
@@ -725,6 +1109,19 @@
           const sheetChildren = document.createElement('div');
           sheetChildren.className = `n1-exp-children${isSheetOpen ? '' : ' collapsed'}`;
           sheetChildren.setAttribute('role', 'group');
+
+          sheetChevron.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const nextOpen = !(doc.sheetExpanded[sIdx] !== false);
+            doc.sheetExpanded[sIdx] = nextOpen;
+            if (q) {
+              callbacks.onTreeChanged();
+              return;
+            }
+            sheetChildren.classList.toggle('collapsed', !nextOpen);
+            sheetChevron.classList.toggle('is-open', nextOpen);
+            sheetRow.setAttribute('aria-expanded', String(nextOpen));
+          });
 
           entries.forEach((entry) => {
             sheetChildren.appendChild(buildItemRow(doc, entry, sIdx));
@@ -756,6 +1153,8 @@
       const control = focusedControl && row?.querySelector(`button[aria-label="${CSS.escape(focusedControl)}"]:not(:disabled)`);
       (control || row)?.focus({ preventScroll: true });
     }
+    container.scrollTop = prevScrollTop;
+    container.scrollLeft = prevScrollLeft;
   }
 
   root.N1ExplorerUI = {
@@ -764,6 +1163,8 @@
     createWorkspaceJournal,
     applyPagePreview,
     formatShortSourceName,
+    syncSelectionClasses,
+    closeContextMenu,
     renderExplorerTree
   };
 })(window);
