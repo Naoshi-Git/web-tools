@@ -999,7 +999,7 @@
 }
 
 /* ==========================================================================
-   v2.8.0 Unified Design System:
+   v2.9.0 Unified Design System:
    - Monochrome Solid Brand/App Icons
    - Pixel-Aligned Steppers & Units across all apps
    - Settings Modal canonical row layout
@@ -1707,7 +1707,7 @@
 }
 
 /* ==========================================================================
-   v2.8.0 Additions: skip link, sr-only, portal list panel, focus & confirm UI
+   v2.9.0 Additions: skip link, sr-only, portal list panel, focus & confirm UI
    ========================================================================== */
 .t3-skip-link {
   position: fixed;

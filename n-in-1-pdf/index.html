@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <script src="../shared/t3-boot.js?v=2.8.0"></script>
+  <script src="../shared/t3-boot.js?v=2.9.0"></script>
   <title>N-in-1 PDF — Web Tools</title>
   <link rel="icon" type="image/svg+xml" href="../shared/icons/favicon-pdf.svg">
 
@@ -13,21 +13,21 @@
   <meta property="og:image" content="https://naoshi-git.github.io/web-tools/favicon.png" />
   <meta property="og:url" content="https://naoshi-git.github.io/web-tools/n-in-1-pdf/" />
   <meta property="og:type" content="website" />
-  <link rel="preload" as="fetch" href="../shared/apps.json?v=2.8.0" crossorigin>
+  <link rel="preload" as="fetch" href="../shared/apps.json?v=2.9.0" crossorigin>
 
   <!-- Fonts & Shared T3 UI -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.8.0">
-  <link rel="stylesheet" href="styles.css?v=2.8.0">
+  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.9.0">
+  <link rel="stylesheet" href="styles.css?v=2.9.0">
 
   <!-- pdf.js & pdf-lib (deferred for non-blocking FCP) -->
   <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
-<body data-app-name="N-in-1 PDF" data-app-version="2.8.0">
+<body data-app-name="N-in-1 PDF" data-app-version="2.9.0">
   <!-- Loading Overlay -->
   <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
     <div class="loading-card">
@@ -168,12 +168,21 @@
                 <button type="button" id="btn-restore-all" class="n1-exp-restore-all-btn">すべて復元</button>
               </div>
 
+              <div id="explorer-selection-bar" class="n1-exp-selection-bar hidden" role="region" aria-label="選択項目の一括操作">
+                <span id="explorer-selection-count" class="n1-exp-sel-count">0件選択</span>
+                <div class="n1-exp-sel-actions">
+                  <button type="button" id="btn-sel-hide" class="n1-exp-sel-btn is-danger">一括除外</button>
+                  <button type="button" id="btn-sel-restore" class="n1-exp-sel-btn">一括復元</button>
+                  <button type="button" id="btn-sel-clear" class="n1-exp-sel-btn is-muted">解除</button>
+                </div>
+              </div>
+
               <div id="explorer-tree" class="n1-exp-tree" role="tree" aria-label="PDF・シート・ページ構成">
                 <div class="n1-drawer-empty">PDFを読み込むとエクスプローラーに階層表示されます</div>
               </div>
 
               <div id="explorer-footer-hint" class="n1-exp-footer hidden">
-                <span>ドラッグまたは ↑↓ で並べ替え</span>
+                <span class="n1-exp-footer-hint-text">Ctrl/Shift選択 · 右クリック操作</span>
                 <button type="button" id="btn-explorer-clear-all" class="n1-exp-clear-link">すべてクリア</button>
               </div>
             </div>
@@ -195,7 +204,7 @@
                 </div>
                 <div class="n1-summary-row">
                   <span class="n1-summary-k">用紙・格子</span>
-                  <span id="summary-layout" class="n1-summary-v">A4縦 · 2×2</span>
+                  <span id="summary-layout" class="n1-summary-v">A4縦 · 1×1</span>
                 </div>
                 <div class="n1-summary-row">
                   <span class="n1-summary-k">ページ範囲</span>
@@ -235,9 +244,15 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
         <span>レイアウト設定</span>
       </span>
-      <button type="button" class="t3-icon-btn" data-t3-popover-close aria-label="設定を閉じる">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-      </button>
+      <div class="n1-popover-head-actions">
+        <button type="button" id="btn-reset-settings" class="n1-reset-settings-btn" title="レイアウト設定を初期値（1-up・余白0）にリセット">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>設定をクリア</span>
+        </button>
+        <button type="button" class="t3-icon-btn" data-t3-popover-close aria-label="設定を閉じる">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
     </div>
 
     <div class="t3-popover-body">
@@ -250,9 +265,9 @@
 
         <div class="n1-pop-stack">
           <div id="n-preset-group" class="t3-segmented t3-segmented-block n1-pop-preset-grid" role="group" aria-label="クイック割付プリセット">
-            <button type="button" class="t3-seg-btn" data-n-preset="1" title="1ページそのまま結合">1-up</button>
+            <button type="button" class="t3-seg-btn active" data-n-preset="1" title="1ページそのまま結合">1-up</button>
             <button type="button" class="t3-seg-btn" data-n-preset="2">2-up</button>
-            <button type="button" class="t3-seg-btn active" data-n-preset="4">4-up</button>
+            <button type="button" class="t3-seg-btn" data-n-preset="4">4-up</button>
             <button type="button" class="t3-seg-btn" data-n-preset="6">6-up</button>
             <button type="button" class="t3-seg-btn" data-n-preset="8">8-up</button>
           </div>
@@ -292,7 +307,7 @@
             <div class="t3-stepper-wrap">
               <div class="t3-stepper">
                 <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="列数を減らす">−</button>
-                <input type="number" id="grid-cols-input" value="2" step="1" min="1" max="6">
+                <input type="number" id="grid-cols-input" value="1" step="1" min="1" max="6">
                 <button type="button" class="t3-stepper-btn" data-step="1" aria-label="列数を増やす">+</button>
               </div>
               <span class="t3-stepper-unit">列</span>
@@ -306,7 +321,7 @@
             <div class="t3-stepper-wrap">
               <div class="t3-stepper">
                 <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="行数を減らす">−</button>
-                <input type="number" id="grid-rows-input" value="2" step="1" min="1" max="6">
+                <input type="number" id="grid-rows-input" value="1" step="1" min="1" max="6">
                 <button type="button" class="t3-stepper-btn" data-step="1" aria-label="行数を増やす">+</button>
               </div>
               <span class="t3-stepper-unit">行</span>
@@ -377,7 +392,7 @@
             <div class="t3-stepper-wrap">
               <div class="t3-stepper">
                 <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="とじ代を減らす">−</button>
-                <input type="number" id="margin-input" value="10" step="1" min="0" max="50">
+                <input type="number" id="margin-input" value="0" step="1" min="0" max="50">
                 <button type="button" class="t3-stepper-btn" data-step="1" aria-label="とじ代を増やす">+</button>
               </div>
               <span class="t3-stepper-unit">mm</span>
@@ -496,10 +511,10 @@
     </div>
   </template>
 
-  <script defer src="../shared/t3-ui.js?v=2.8.0"></script>
-  <script defer src="pdf-shared.js?v=2.8.0"></script>
-  <script defer src="explorer-model.js?v=2.8.0"></script>
-  <script defer src="explorer-ui.js?v=2.8.0"></script>
-  <script defer src="script.js?v=2.8.0"></script>
+  <script defer src="../shared/t3-ui.js?v=2.9.0"></script>
+  <script defer src="pdf-shared.js?v=2.9.0"></script>
+  <script defer src="explorer-model.js?v=2.9.0"></script>
+  <script defer src="explorer-ui.js?v=2.9.0"></script>
+  <script defer src="script.js?v=2.9.0"></script>
 </body>
 </html>

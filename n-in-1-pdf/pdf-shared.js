@@ -1,4 +1,4 @@
-/* N-in-1 PDF shared runtime v2.8.0 */
+/* N-in-1 PDF shared runtime v2.9.0 */
 (function (global) {
   'use strict';
 
@@ -107,24 +107,32 @@
         const baseViewport = page.getViewport({ scale: 1 });
         const scale = Math.min(maxWidth / Math.max(1, baseViewport.width), maxScale);
         const viewport = page.getViewport({ scale });
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(viewport.width));
-        canvas.height = Math.max(1, Math.round(viewport.height));
+        const canvasW = Math.max(1, Math.round(viewport.width));
+        const canvasH = Math.max(1, Math.round(viewport.height));
+        const useOffscreen = typeof OffscreenCanvas === 'function';
+        const canvas = useOffscreen ? new OffscreenCanvas(canvasW, canvasH) : document.createElement('canvas');
+        if (!useOffscreen) {
+          canvas.width = canvasW;
+          canvas.height = canvasH;
+        }
         const context = canvas.getContext('2d', { alpha: false });
         context.fillStyle = '#ffffff';
-        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillRect(0, 0, canvasW, canvasH);
         await page.render({ canvasContext: context, viewport }).promise;
-        const blob = await new Promise((resolve, reject) => canvas.toBlob(
-          (result) => result ? resolve(result) : reject(new Error('Canvas encoding failed')),
-          'image/jpeg', 0.86
-        ));
+        const blob = useOffscreen && typeof canvas.convertToBlob === 'function'
+          ? await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.82 })
+          : await new Promise((resolve, reject) => canvas.toBlob(
+            (result) => result ? resolve(result) : reject(new Error('Canvas encoding failed')),
+            'image/jpeg', 0.82
+          ));
         canvas.width = 0;
         canvas.height = 0;
+        const view = Array.isArray(page.view) ? page.view.slice() : null;
         if (typeof page.cleanup === 'function') page.cleanup();
         if (!resolveSource(doc.id, doc, pdfSnapshot)) return null;
         const url = URL.createObjectURL(blob);
         activeBlobUrls.add(url);
-        const entry = { url, width: baseViewport.width, height: baseViewport.height };
+        const entry = { url, width: baseViewport.width, height: baseViewport.height, view };
         cache.set(cacheKey, entry);
         return entry;
       })().finally(() => inFlightRenders.delete(cacheKey));
@@ -145,12 +153,19 @@
     };
   }
 
-  function createLazyQueue(concurrency, worker) {
-    const pending = [];
+  function createLazyQueue(concurrency, worker, { isValid } = {}) {
+    const priorityPending = [];
+    const normalPending = [];
     let active = 0;
+    function nextJob() {
+      if (priorityPending.length) return priorityPending.pop();
+      if (normalPending.length) return normalPending.pop();
+      return undefined;
+    }
     function pump() {
-      while (active < concurrency && pending.length) {
-        const job = pending.shift();
+      while (active < concurrency && (priorityPending.length || normalPending.length)) {
+        const job = nextJob();
+        if (typeof isValid === 'function' && !isValid(job)) continue;
         active++;
         Promise.resolve().then(() => worker(job)).catch(() => {}).finally(() => {
           active--;
@@ -159,9 +174,23 @@
       }
     }
     return {
-      enqueue(job) { pending.push(job); pump(); },
-      clear() { pending.length = 0; },
-      get pendingCount() { return pending.length; }
+      enqueue(job, { priority = false } = {}) {
+        (priority ? priorityPending : normalPending).push(job);
+        pump();
+      },
+      remove(predicate) {
+        if (typeof predicate !== 'function') return;
+        for (const queue of [priorityPending, normalPending]) {
+          for (let i = queue.length - 1; i >= 0; i--) {
+            if (predicate(queue[i])) queue.splice(i, 1);
+          }
+        }
+      },
+      clear() {
+        priorityPending.length = 0;
+        normalPending.length = 0;
+      },
+      get pendingCount() { return priorityPending.length + normalPending.length; }
     };
   }
 
