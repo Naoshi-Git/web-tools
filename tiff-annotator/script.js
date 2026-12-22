@@ -224,7 +224,8 @@
 
   function escapeCsvCell(val) {
     const str = String(val == null ? '' : val);
-    return `"${str.replace(/"/g, '""')}"`;
+    const safe = /^[=+\-@\t\r]/.test(str) ? "'" + str : str;
+    return `"${safe.replace(/"/g, '""')}"`;
   }
 
   function getActiveFile() {
@@ -262,11 +263,17 @@
 
   function closePopover(popEl) {
     if (!popEl) return;
+    const hadFocus = popEl.contains(document.activeElement);
     popEl.classList.remove('open');
+    popEl.setAttribute('inert', '');
+    popEl.inert = true;
     const btn = document.querySelector(`[data-t3-popover-toggle="${popEl.id}"]`);
     if (btn) {
       btn.classList.remove('active');
       btn.setAttribute('aria-expanded', 'false');
+      if (hadFocus && typeof btn.focus === 'function') {
+        btn.focus();
+      }
     }
     if (window.KonLabT3 && typeof window.KonLabT3.hideHelpTooltip === 'function') {
       window.KonLabT3.hideHelpTooltip();

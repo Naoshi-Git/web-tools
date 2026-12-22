@@ -1850,7 +1850,7 @@
             '<p class="tool-card-desc">' + escapeHtml(app.description || '') + '</p>' +
             '<div class="tool-card-foot">' +
               '<div class="tool-card-tags">' + tagsHtml + '</div>' +
-              '<span>開く →</span>' +
+              '<span class="tool-card-cta">開く →</span>' +
             '</div>' +
           '</a>'
         );
