@@ -1,11 +1,11 @@
 /* App-scoped styles (isolated in @layer app above T3 base/layout/components) */
 @layer app {
 /* ==========================================================================
-   TIFF Annotator v2.9.0 — Component Styles (Built on Web Tools Unified T3 UI v2.9.0)
+   TIFF Annotator v3.0.0 — Component Styles (Built on Web Tools Unified T3 UI v3.0.0)
    ========================================================================== */
 
 :root {
-  --t3-header-h: var(--t3-topbar-h, 52px);
+  --t3-header-h: var(--t3-topbar-h, 48px);
   --t3-bg-sidebar: var(--t3-sidebar-bg);
   --t3-right-drawer-w: 312px;
 }
@@ -821,7 +821,15 @@
   .ta-quick-dock {
     left: 10px;
     right: 10px;
-    bottom: 54px;
+    bottom: 56px;
+    max-width: calc(100vw - 20px);
+  }
+  .ta-quick-pills {
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .ta-quick-pills::-webkit-scrollbar {
+    display: none;
   }
   .ta-coords-pill {
     display: none;

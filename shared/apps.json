@@ -1,7 +1,7 @@
 {
   "suite": {
     "name": "Web Tools",
-    "version": "2.9.0",
+    "version": "3.0.0",
     "copyright": "© 2026 Naoshi",
     "tagline": "ユーティリティと研究・解析ツールをまとめて管理",
     "portalIcon": "shared/icons/favicon-portal.svg"
@@ -26,7 +26,7 @@
       "icon": "shared/icons/favicon-pdf.svg",
       "navIcon": "file-text",
       "shortcut": "1",
-      "version": "2.9.0",
+      "version": "3.0.0",
       "description": "複数ページの PDF を 2-up / 4-up / 6-up / 8-up などの任意の格子に割付・集約し、区切り線や余白を調整して出力します。",
       "tags": [
         "PDF",
@@ -44,7 +44,7 @@
       "icon": "shared/icons/favicon-a3.svg",
       "navIcon": "columns",
       "shortcut": "2",
-      "version": "2.9.0",
+      "version": "3.0.0",
       "description": "A3 横向きシートへの拡大・見開き配置に特化した割付ツール。ページ単位の回転や余白調整をリアルタイムプレビューで完結できます。",
       "tags": [
         "PDF",
@@ -62,7 +62,7 @@
       "icon": "shared/icons/favicon-tiff.svg",
       "navIcon": "image",
       "shortcut": "3",
-      "version": "2.9.0",
+      "version": "3.0.0",
       "description": "顕微鏡画像（TIFF / PNG / JPEG）上の粒子・特徴点を色分けマーキング。クラス色の変更、Undo/Redo、統計集計、CSV・JPEG 出力に対応。",
       "tags": [
         "TIFF",
