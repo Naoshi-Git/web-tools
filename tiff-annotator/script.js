@@ -1,5 +1,5 @@
 /**
- * TIFF Annotator v2.9.0 — Web Tools
+ * TIFF Annotator v3.0.0 — Web Tools
  * - 60fps HiDPI Canvas renderer with KonLabT3.createLRUMap(12) bitmap cache & rAF dirty-flag scheduler
  * - Multi-image workflow with per-image markers, view transform, and Undo/Redo history
  * - Fully editable color classes (native color picker + preset swatches, inline label, visibility toggle, add/delete)
@@ -16,7 +16,7 @@
   const PREFS_KEY = 'tiff-annotator-prefs-v2';
   const SESSION_CACHE_KEY = 'tiff-annotator-session-v2';
   const QUICK_STATE_KEY = 'tiff-annotator-quick-state-v1';
-  const APP_VERSION = '2.9.0';
+  const APP_VERSION = '3.0.0';
   const TIFF_DECODE_ERROR = 'TIFF画像のデコードに失敗しました（破損または未対応の形式です）。';
   const MAX_SESSION_BLOB_BYTES = 40 * 1024 * 1024; // 40 MB total blob budget
   const SESSION_SAVE_DEBOUNCE_MS = 800;
@@ -2732,7 +2732,9 @@
       const rect = dom.canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+      const rawDelta = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 120 : e.deltaY;
+      const delta = Math.max(-120, Math.min(120, rawDelta));
+      const factor = Math.pow(1.0018, -delta);
       zoomAroundPoint(factor, sx, sy);
     },
     { passive: false }
@@ -3062,11 +3064,19 @@
       window.KonLabT3.initWindowDropOverlay((files) => handleFiles(files));
     }
 
+    let resizeRaf = 0;
+    const scheduleCanvasResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        resizeCanvas();
+      });
+    };
     if (typeof ResizeObserver === 'function') {
-      const ro = new ResizeObserver(() => resizeCanvas());
+      const ro = new ResizeObserver(scheduleCanvasResize);
       ro.observe(dom.mainView);
     }
-    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('resize', scheduleCanvasResize);
     window.addEventListener('pagehide', () => {
       // Synchronous localStorage snapshot first: an async IndexedDB write may not finish during unload.
       if (!sessionCleared) {

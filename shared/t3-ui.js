@@ -1,6 +1,6 @@
 // CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private.
 /**
- * Web Tools Unified T3 UI Runtime v2.9.0
+ * Web Tools Unified T3 UI Runtime v3.0.0
  * - Theme management (Light / Dark / System) persisted under `konlab-theme`
  * - Resizable left sidebar (`t3-sidebar-width`) & docked right drawer (`t3-right-drawer-width`)
  * - Compact floating tool settings popover (`data-t3-popover-toggle`) with dynamic right-drawer inset
@@ -13,7 +13,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '2.9.0';
+  const SUITE_VERSION = '3.0.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -42,10 +42,23 @@
     }
   }
 
+  let themeTransitionRaf = 0;
   function applyTheme(mode) {
+    const root = document.documentElement;
+    const prevTheme = root.getAttribute('data-theme');
     const resolved = resolveTheme(mode);
-    document.documentElement.setAttribute('data-theme', resolved);
-    document.documentElement.setAttribute('data-theme-mode', mode);
+    if (prevTheme && prevTheme !== resolved) {
+      root.classList.add('t3-no-transitions');
+      if (themeTransitionRaf) cancelAnimationFrame(themeTransitionRaf);
+      themeTransitionRaf = requestAnimationFrame(() => {
+        themeTransitionRaf = requestAnimationFrame(() => {
+          root.classList.remove('t3-no-transitions');
+          themeTransitionRaf = 0;
+        });
+      });
+    }
+    root.setAttribute('data-theme', resolved);
+    root.setAttribute('data-theme-mode', mode);
     updateThemeButtons(resolved, mode);
     document.dispatchEvent(new CustomEvent('konlab:themechange', { detail: { theme: resolved, mode } }));
     return resolved;
@@ -417,9 +430,14 @@
       container.setAttribute('aria-relevant', 'additions');
       document.body.appendChild(container);
     }
+    // Cap visible stack at 4 toasts so rapid actions never flood mobile viewports.
+    while (container.children.length >= 4) {
+      container.firstElementChild.remove();
+    }
     const toast = document.createElement('div');
     toast.className = 't3-toast';
     toast.dataset.type = type;
+    toast.title = 'クリックで閉じる';
     const dot = document.createElement('span');
     dot.className = 't3-toast-dot';
     const text = document.createElement('span');
@@ -427,12 +445,20 @@
     toast.appendChild(dot);
     toast.appendChild(text);
     container.appendChild(toast);
-    setTimeout(() => {
+    let dismissed = false;
+    const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
       toast.style.opacity = '0';
       toast.style.transform = 'translateY(6px)';
       toast.style.transition = 'opacity 0.16s ease, transform 0.16s ease';
       setTimeout(() => toast.remove(), 180);
-    }, duration);
+    };
+    const timer = setTimeout(dismiss, duration);
+    toast.addEventListener('click', () => {
+      clearTimeout(timer);
+      dismiss();
+    });
   }
 
   function initSteppers(root = document) {
@@ -572,7 +598,13 @@
     const sidebar = document.querySelector('.t3-sidebar');
     if (!sidebar) return;
     if (isMobileSidebar()) {
-      sidebar.classList.toggle('mobile-open');
+      const willOpen = !sidebar.classList.contains('mobile-open');
+      if (willOpen) {
+        // Mutual exclusion on narrow screens: only one overlay surface open at a time.
+        closeAllPopovers(false);
+        collapseAllDrawers(true);
+      }
+      sidebar.classList.toggle('mobile-open', willOpen);
     } else {
       sidebar.classList.toggle('collapsed');
     }
@@ -668,14 +700,19 @@
       });
 
       let wasMobile = isMobileSidebar();
+      let sidebarResizeRaf = 0;
       global.addEventListener('resize', () => {
-        const nowMobile = isMobileSidebar();
-        if (nowMobile !== wasMobile) {
-          wasMobile = nowMobile;
-          const sb = document.querySelector('.t3-sidebar');
-          if (sb && sb.classList.contains('mobile-open')) sb.classList.remove('mobile-open');
-        }
-        syncSidebarState();
+        if (sidebarResizeRaf) return;
+        sidebarResizeRaf = global.requestAnimationFrame(() => {
+          sidebarResizeRaf = 0;
+          const nowMobile = isMobileSidebar();
+          if (nowMobile !== wasMobile) {
+            wasMobile = nowMobile;
+            const sb = document.querySelector('.t3-sidebar');
+            if (sb && sb.classList.contains('mobile-open')) sb.classList.remove('mobile-open');
+          }
+          syncSidebarState();
+        });
       });
 
       // Other scripts may flip the sidebar classes directly; keep inert/aria in step.
@@ -746,28 +783,47 @@
     return true;
   }
 
-  function initPopoversAndDrawers() {
-    const closeAllPopovers = () => {
-      document.querySelectorAll('.t3-floating-popover.open').forEach((p) => {
-        p.classList.remove('open');
-        const toggleBtn = document.querySelector(`[data-t3-popover-toggle="${p.id}"]`);
-        if (toggleBtn) {
-          toggleBtn.classList.remove('active');
-          toggleBtn.setAttribute('aria-expanded', 'false');
-        }
-      });
-    };
+  let suppressDrawerFocusRestore = false;
 
-    const collapseAllDrawers = () => {
-      document.querySelectorAll('.t3-right-drawer:not(.collapsed)').forEach((d) => {
-        d.classList.add('collapsed');
-        const toggleBtn = document.querySelector(`[data-t3-drawer-toggle="${d.id}"]`);
-        if (toggleBtn) {
-          toggleBtn.classList.remove('active');
-          toggleBtn.setAttribute('aria-expanded', 'false');
-        }
-      });
-    };
+  function closeAllPopovers(restoreFocus) {
+    let focusTarget = null;
+    document.querySelectorAll('.t3-floating-popover.open').forEach((p) => {
+      const hadFocus = p.contains(document.activeElement);
+      p.classList.remove('open');
+      setInert(p, true);
+      const toggleBtn = document.querySelector(`[data-t3-popover-toggle="${p.id}"]`);
+      if (toggleBtn) {
+        toggleBtn.classList.remove('active');
+        toggleBtn.setAttribute('aria-expanded', 'false');
+        if (restoreFocus && hadFocus) focusTarget = toggleBtn;
+      }
+    });
+    if (focusTarget && typeof focusTarget.focus === 'function') {
+      focusTarget.focus({ preventScroll: true });
+    }
+  }
+
+  function collapseAllDrawers(skipFocusRestore) {
+    const drawers = document.querySelectorAll('.t3-right-drawer:not(.collapsed)');
+    if (!drawers.length) return;
+    if (skipFocusRestore) suppressDrawerFocusRestore = true;
+    drawers.forEach((d) => {
+      d.classList.add('collapsed');
+      setInert(d, true);
+      const toggleBtn = document.querySelector(`[data-t3-drawer-toggle="${d.id}"]`);
+      if (toggleBtn) {
+        toggleBtn.classList.remove('active');
+        toggleBtn.setAttribute('aria-expanded', 'false');
+      }
+    });
+    syncDrawerBackdrop();
+    syncPopoverRightOffset();
+    if (skipFocusRestore) {
+      Promise.resolve().then(() => { suppressDrawerFocusRestore = false; });
+    }
+  }
+
+  function initPopoversAndDrawers() {
 
     try {
       const saved = parseInt(localStorage.getItem(RIGHT_DRAWER_W_KEY) || '', 10);
@@ -789,22 +845,26 @@
       document.documentElement.classList.remove('t3-init-drawer-collapsed');
     }));
 
-    // Popover toggles
+    // Popover toggles (exclusive across popovers, inert when closed, focus restore on close)
     document.querySelectorAll('[data-t3-popover-toggle]').forEach((btn) => {
       const targetId = btn.getAttribute('data-t3-popover-toggle');
       const pop = document.getElementById(targetId);
       if (!pop) return;
+      if (!btn.hasAttribute('aria-controls') && pop.id) btn.setAttribute('aria-controls', pop.id);
       const syncBtn = () => {
         const isOpen = pop.classList.contains('open');
         btn.classList.toggle('active', isOpen);
         btn.setAttribute('aria-expanded', String(isOpen));
+        setInert(pop, !isOpen);
       };
       syncBtn();
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const willOpen = !pop.classList.contains('open');
+        closeAllPopovers(false);
         if (willOpen && global.innerWidth <= 960) {
-          collapseAllDrawers();
+          collapseAllDrawers(true);
+          closeMobileSidebar();
         }
         syncPopoverRightOffset();
         pop.classList.toggle('open', willOpen);
@@ -812,8 +872,10 @@
       });
       pop.querySelectorAll('[data-t3-popover-close]').forEach((closeBtn) => {
         closeBtn.addEventListener('click', () => {
+          const hadFocus = pop.contains(document.activeElement);
           pop.classList.remove('open');
           syncBtn();
+          if (hadFocus && typeof btn.focus === 'function') btn.focus({ preventScroll: true });
         });
       });
     });
@@ -825,7 +887,7 @@
       if (!drawer) return;
       const syncBtn = () => {
         const isOpen = !drawer.classList.contains('collapsed');
-        if (!isOpen && drawer.contains(document.activeElement)) {
+        if (!isOpen && !suppressDrawerFocusRestore && drawer.contains(document.activeElement)) {
           btn.focus({ preventScroll: true });
         }
         btn.classList.toggle('active', isOpen);
@@ -850,7 +912,8 @@
       btn.addEventListener('click', () => {
         const willOpen = drawer.classList.contains('collapsed');
         if (willOpen && global.innerWidth <= 960) {
-          closeAllPopovers();
+          closeAllPopovers(false);
+          closeMobileSidebar();
         }
         drawer.classList.toggle('collapsed', !willOpen);
         syncBtn();
@@ -887,9 +950,11 @@
       if (!resizer) {
         resizer = document.createElement('div');
         resizer.className = 't3-right-drawer-resizer';
-        resizer.setAttribute('title', 'ドラッグでパネル幅を変更');
         drawer.appendChild(resizer);
       }
+      resizer.setAttribute('role', 'separator');
+      resizer.setAttribute('aria-orientation', 'vertical');
+      resizer.setAttribute('title', 'ドラッグでパネル幅を変更（ダブルクリックでリセット）');
       let dragging = false;
       let startX = 0;
       let startW = 304;
@@ -928,6 +993,18 @@
       };
       resizer.addEventListener('pointerup', stopDrag);
       resizer.addEventListener('pointercancel', stopDrag);
+      resizer.addEventListener('dblclick', () => {
+        document.documentElement.style.removeProperty('--t3-right-drawer-w');
+        drawer.style.removeProperty('--t3-right-drawer-w');
+        try {
+          localStorage.removeItem(RIGHT_DRAWER_W_KEY);
+        } catch (_) {
+          // ignore
+        }
+        syncPopoverRightOffset();
+        global.dispatchEvent(new Event('resize'));
+        showToast('右パネル幅をリセットしました', 'info', 1600);
+      });
     });
 
     // Panel & segmented tab switching inside drawers or scoped panels (.t3-panel-tab / .t3-seg-btn)
@@ -952,9 +1029,14 @@
       });
     });
 
+    let drawerResizeRaf = 0;
     global.addEventListener('resize', () => {
-      syncPopoverRightOffset();
-      syncDrawerBackdrop();
+      if (drawerResizeRaf) return;
+      drawerResizeRaf = global.requestAnimationFrame(() => {
+        drawerResizeRaf = 0;
+        syncPopoverRightOffset();
+        syncDrawerBackdrop();
+      });
     });
     syncPopoverRightOffset();
     document.querySelectorAll('.t3-right-drawer').forEach((d) => setInert(d, d.classList.contains('collapsed')));
@@ -978,11 +1060,13 @@
         closeSettingsModal();
         return;
       }
-      const hadTooltip = !!activeHelpAnchor;
-      hideHelpTooltip();
-      const hadPopover = !!document.querySelector('.t3-floating-popover.open');
-      if (hadPopover) closeAllPopovers();
-      if (hadTooltip || hadPopover) {
+      if (activeHelpAnchor) {
+        hideHelpTooltip();
+        e.preventDefault();
+        return;
+      }
+      if (document.querySelector('.t3-floating-popover.open')) {
+        closeAllPopovers(true);
         e.preventDefault();
         return;
       }
@@ -1336,8 +1420,9 @@
       settingsTrigger = (trigger && trigger.nodeType === 1 ? trigger : null) ||
         (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
     }
-    // A left drawer left open behind the modal would be confusing on small screens.
+    // Close transient overlays outside .t3-shell so nothing remains interactive behind the modal.
     if (isMobileSidebar()) closeMobileSidebar();
+    closeAllPopovers(false);
     hideHelpTooltip();
     backdrop.classList.add('open');
     document.querySelectorAll('.t3-shell').forEach((el) => setInert(el, true));

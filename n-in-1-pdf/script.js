@@ -1,5 +1,5 @@
 /**
- * N-in-1 PDF Layout Generator v2.9.0
+ * N-in-1 PDF Layout Generator v3.0.0
  * - Multi-PDF loading, merging (including 1-up 1-page PDF merge), and PDF-level reordering
  * - Obsidian-inspired 3-level Explorer Tree (PDF > Sheet > Page) via N1ExplorerModel & N1ExplorerUI
  * - In-place hidden/excluded pages, blank page insertion, page duplication, sheet & page reordering

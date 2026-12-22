@@ -135,6 +135,29 @@ if (!/\[hidden\]\s*\{[^}]*display:\s*none\s*!important/s.test(read('shared/css/b
 if (!read('shared/css/layout.css').includes('html.t3-init-drawer-collapsed .t3-right-drawer')) fail('layout.css missing drawer first-paint collapse rule');
 if (!/\.t3-topbar-left\s+\.t3-badge[\s\S]*?display:\s*none\s*!important/.test(read('shared/css/components.css'))) fail('components.css missing component-layer badge visibility override');
 
+// v3.0.0 contract checks (tokens, a11y, transitions, scroll containment, skip links)
+const tokensCss = read('shared/css/tokens.css');
+const baseCss = read('shared/css/base.css');
+const layoutCss = read('shared/css/layout.css');
+const componentsCss = read('shared/css/components.css');
+for (const tok of ['--t3-surface-raised', '--t3-surface-subtle', '--t3-danger-text', '--t3-info-text', '--t3-scrollbar-thumb', '--t3-ease', '--t3-duration-base']) {
+  if (!tokensCss.includes(tok)) fail(`tokens.css missing v3 token ${tok}`);
+}
+if (!tokensCss.includes('prefers-contrast: more')) fail('tokens.css missing prefers-contrast: more support');
+if (!baseCss.includes('forced-colors: active')) fail('base.css missing forced-colors: active support');
+if (!baseCss.includes('.t3-no-transitions')) fail('base.css missing .t3-no-transitions class');
+if (!layoutCss.includes('overscroll-behavior: contain') || !componentsCss.includes('overscroll-behavior: contain')) {
+  fail('layout.css/components.css missing overscroll-behavior: contain');
+}
+if (!js.includes('t3-no-transitions')) fail('t3-ui.js missing .t3-no-transitions theme-switch guard');
+if (!boot.includes('t3-right-drawer-width')) fail('t3-boot.js missing saved right-drawer width preload');
+for (const rel of htmlFiles) {
+  const text = read(rel);
+  if (!text.includes('class="t3-skip-link" href="#t3-main-content"') || !text.includes('id="t3-main-content"')) {
+    fail(`${rel} missing unified skip-link / #t3-main-content target`);
+  }
+}
+
 const privateClasses = ['.t3-exp-toolbar','.t3-exp-search-wrap','.t3-exp-search-icon','.t3-exp-search-input','.t3-exp-search-clear','.t3-exp-toolbar-actions','.t3-exp-tree','.t3-exp-node','.t3-exp-row','.t3-exp-label','.t3-exp-caret','.t3-exp-icon','.t3-exp-meta','.t3-exp-children','.t3-exp-hover-path','.t3-section-title','.t3-panel-tab-count','.t3-badge-success','.t3-badge-warn','.t3-topbar-hide-md','.t3-exp-'];
 const sharedCss = ['shared/css/tokens.css','shared/css/base.css','shared/css/layout.css','shared/css/components.css'].map(read).join('\n');
 for (const cls of privateClasses) if (!sharedCss.includes(cls)) fail(`Private contract class missing from shared/css: ${cls}`);
