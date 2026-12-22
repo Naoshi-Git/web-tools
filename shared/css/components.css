@@ -1,6 +1,6 @@
 /* CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private. */
 /* ==========================================================================
-   T3 Design System — Components (Nav, Cards, Controls, Popover, Modal, Tooltips, Portal)
+   T3 Design System v3.0.0 — Components (Nav, Cards, Controls, Popover, Modal, Tooltips, Portal)
    ========================================================================== */
 
 /* ==========================================================================
@@ -231,13 +231,17 @@
   border-color: var(--t3-accent-solid, var(--t3-accent));
   color: #ffffff;
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.28);
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .t3-btn-primary:hover:not(:disabled) {
   background: var(--t3-accent-solid-hover, var(--t3-accent-hover));
   border-color: var(--t3-accent-solid-hover, var(--t3-accent-hover));
   color: #ffffff;
+}
+
+.t3-btn-primary:disabled {
+  opacity: 0.62;
 }
 
 .t3-btn-ghost {
@@ -254,13 +258,13 @@
 }
 
 .t3-btn-danger {
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
   border-color: var(--t3-border);
   background: var(--t3-surface);
 }
 .t3-btn-danger:hover:not(:disabled) {
   background: var(--t3-danger-soft);
-  border-color: rgba(220, 38, 38, 0.35);
+  border-color: color-mix(in srgb, var(--t3-danger) 42%, transparent);
 }
 
 .t3-icon-btn {
@@ -601,6 +605,18 @@
   color: var(--t3-warn-text, var(--t3-warn));
 }
 
+.t3-badge-danger {
+  background: var(--t3-danger-soft);
+  border-color: transparent;
+  color: var(--t3-danger-text, var(--t3-danger));
+}
+
+.t3-badge-info {
+  background: var(--t3-info-soft);
+  border-color: transparent;
+  color: var(--t3-info-text, var(--t3-info));
+}
+
 .t3-dot-canvas {
   background-color: var(--t3-bg-subtle);
   background-image: radial-gradient(var(--t3-dot-color) 1.15px, transparent 1.15px);
@@ -719,6 +735,14 @@
   gap: 8px;
   pointer-events: none;
 }
+@media (max-width: 640px) {
+  .t3-toast-container {
+    right: 12px;
+    left: 12px;
+    bottom: 14px;
+    align-items: flex-end;
+  }
+}
 
 .t3-toast {
   pointer-events: auto;
@@ -727,14 +751,15 @@
   gap: 8px;
   padding: 10px 14px;
   border-radius: var(--t3-radius-lg);
-  background: var(--t3-surface);
+  background: var(--t3-surface-raised, var(--t3-surface));
   border: 1px solid var(--t3-border);
   box-shadow: var(--t3-shadow-lg);
   color: var(--t3-text);
   font-size: 13px;
   font-weight: 500;
-  max-width: 360px;
-  animation: t3ToastIn 0.18s ease-out;
+  max-width: min(360px, calc(100vw - 24px));
+  cursor: pointer;
+  animation: t3ToastIn 0.18s var(--t3-ease, ease-out);
 }
 
 .t3-toast-dot {
@@ -758,18 +783,18 @@
 /* Compact Floating Tool Settings Popover (T3 top-right style) */
 .t3-floating-popover {
   position: fixed;
-  top: calc(var(--t3-topbar-h, 52px) + 8px);
+  top: calc(var(--t3-topbar-h, 48px) + 8px);
   right: var(--t3-popover-right, 14px);
   width: 292px;
   max-width: calc(100vw - var(--t3-popover-right, 14px) - 14px);
-  max-height: calc(100vh - var(--t3-topbar-h, 52px) - 24px);
-  max-height: calc(100dvh - var(--t3-topbar-h, 52px) - 24px);
+  max-height: calc(100vh - var(--t3-topbar-h, 48px) - 24px);
+  max-height: calc(100dvh - var(--t3-topbar-h, 48px) - 24px);
   display: flex;
   flex-direction: column;
-  border-radius: 14px;
+  border-radius: var(--t3-radius-xl, 14px);
   border: 1px solid var(--t3-border);
-  background: var(--t3-surface);
-  background: color-mix(in srgb, var(--t3-surface) 92%, transparent);
+  background: var(--t3-surface-raised, var(--t3-surface));
+  background: color-mix(in srgb, var(--t3-surface-raised, var(--t3-surface)) 94%, transparent);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   box-shadow: var(--t3-shadow-lg);
@@ -809,6 +834,7 @@
 
 .t3-popover-body {
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px 0;
 }
 
@@ -869,11 +895,11 @@
 }
 
 .t3-pop-action-row.danger {
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
 }
 
 .t3-pop-action-row.danger svg {
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
 }
 
 /* Minimal Clean Empty-State Canvas (replaces bulky upload boxes) */
@@ -945,9 +971,9 @@
   max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
+  border-radius: var(--t3-radius-xl, 14px);
   border: 1px solid var(--t3-border);
-  background: var(--t3-surface);
+  background: var(--t3-surface-raised, var(--t3-surface));
   box-shadow: var(--t3-shadow-lg);
   overflow: hidden;
   animation: t3ToastIn 0.16s ease-out;
@@ -999,7 +1025,7 @@
 }
 
 /* ==========================================================================
-   v2.9.0 Unified Design System:
+   v3.0.0 Unified Design System:
    - Monochrome Solid Brand/App Icons
    - Pixel-Aligned Steppers & Units across all apps
    - Settings Modal canonical row layout
@@ -1434,6 +1460,15 @@
   .portal-shell {
     padding: 18px 16px 32px;
   }
+  .portal-hero #categoryFilter {
+    max-width: 100%;
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+  .portal-hero #categoryFilter .t3-seg-btn {
+    font-size: 12px;
+    padding: 0 9px;
+  }
 }
 
 /* ==========================================================================
@@ -1526,6 +1561,8 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
   padding: 2px 2px 12px;
   display: flex;
   flex-direction: column;
@@ -1707,7 +1744,7 @@
 }
 
 /* ==========================================================================
-   v2.9.0 Additions: skip link, sr-only, portal list panel, focus & confirm UI
+   v3.0.0 Additions: skip link, sr-only, portal list panel, focus & confirm UI
    ========================================================================== */
 .t3-skip-link {
   position: fixed;
@@ -1748,6 +1785,7 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
+  overflow-anchor: none;
 }
 .portal-list:focus-visible {
   outline: none;
@@ -1765,6 +1803,16 @@
 }
 .t3-seg-btn:focus-visible {
   outline-offset: -2px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .t3-icon-btn {
+    min-width: 34px;
+    min-height: 34px;
+  }
+  .t3-btn-sm {
+    min-height: 32px;
+  }
 }
 
 /* Two-step destructive confirmation (inline) */

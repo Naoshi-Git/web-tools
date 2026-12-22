@@ -12,6 +12,10 @@
     var width = parseInt(localStorage.getItem('t3-sidebar-width') || '', 10);
     if (width >= 192 && width <= 400) root.style.setProperty('--t3-sidebar-w', width + 'px');
   } catch (_) {}
+  try {
+    var rightW = parseInt(localStorage.getItem('t3-right-drawer-width') || '', 10);
+    if (rightW >= 240 && rightW <= 440) root.style.setProperty('--t3-right-drawer-w', rightW + 'px');
+  } catch (_) {}
   var cutoff = parseInt(root.getAttribute('data-t3-drawer-collapse-below') || '', 10);
   if (Number.isFinite(cutoff) && window.innerWidth <= cutoff) root.classList.add('t3-init-drawer-collapsed');
 })();
