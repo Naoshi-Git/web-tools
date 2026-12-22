@@ -395,7 +395,7 @@
 .ta-file-remove:hover {
   opacity: 1;
   background: var(--t3-danger-soft);
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
 }
 
 /* Tab 2: Statistics */
@@ -658,7 +658,7 @@
 
 .ta-mini-icon-btn.danger:hover {
   background: var(--t3-danger-soft);
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
 }
 
 .ta-mini-icon-btn.active {

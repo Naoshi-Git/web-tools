@@ -208,7 +208,8 @@
         activeTask = pdfjsLib.getDocument({
           data: new Uint8Array(buffer.slice(0)),
           cMapUrl: `${cdnBase}/cmaps/`, cMapPacked: true,
-          standardFontDataUrl: `${cdnBase}/standard_fonts/`
+          standardFontDataUrl: `${cdnBase}/standard_fonts/`,
+          isEvalSupported: false
         });
         if (onTask) onTask(activeTask);
         const pdfDoc = await activeTask.promise;
