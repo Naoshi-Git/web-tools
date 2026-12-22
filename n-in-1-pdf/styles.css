@@ -74,7 +74,7 @@
 
 .n1-range-error {
   margin: 4px 0 8px;
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
   font-size: 12px;
 }
 
@@ -638,7 +638,7 @@
 }
 .tool-btn.btn-skip:hover {
   background: var(--t3-danger-soft);
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
 }
 .tool-btn.btn-a3-toggle.is-active {
   background: var(--t3-accent-soft);
@@ -1030,7 +1030,7 @@
    Explorer Drawer (Obsidian-inspired 3-Level Hierarchy: PDF > Sheet > Page)
    ========================================================================== */
 .n1-clear-btn:hover:not(:disabled) {
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
   border-color: rgba(220, 38, 38, 0.35);
   background: var(--t3-danger-soft);
 }
@@ -1558,7 +1558,7 @@
   background: var(--t3-accent-soft);
 }
 .n1-exp-act.is-danger:hover:not(:disabled) {
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
   background: var(--t3-danger-soft);
 }
 .n1-exp-act:disabled {
@@ -1618,7 +1618,7 @@
 .n1-exp-clear-link {
   border: none;
   background: transparent;
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -1699,7 +1699,7 @@
   background: color-mix(in srgb, var(--t3-danger, #dc2626) 10%, var(--t3-surface));
   border-color: rgba(220, 38, 38, 0.45);
   border-color: color-mix(in srgb, var(--t3-danger, #dc2626) 45%, var(--t3-border));
-  color: var(--t3-danger, #dc2626);
+  color: var(--t3-danger-text, var(--t3-danger));
 }
 
 .loading-cancel-btn.hidden {
@@ -1791,7 +1791,7 @@
 .n1-exp-sel-btn.is-danger:hover:not(:disabled) {
   background: var(--t3-danger-soft);
   border-color: rgba(220, 38, 38, 0.35);
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
 }
 .n1-exp-sel-btn.is-muted {
   background: transparent;
@@ -1857,7 +1857,7 @@
 .n1-ctx-item.is-danger:hover,
 .n1-ctx-item.is-danger:focus-visible {
   background: var(--t3-danger-soft);
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
 }
 
 .n1-ctx-item-left {
@@ -1877,7 +1877,7 @@
   color: var(--t3-text-secondary);
 }
 .n1-ctx-item.is-danger:hover .n1-ctx-icon {
-  color: var(--t3-danger);
+  color: var(--t3-danger-text, var(--t3-danger));
 }
 .n1-ctx-icon svg {
   width: 13px;

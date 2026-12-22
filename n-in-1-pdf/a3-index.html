@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
   <script src="../shared/t3-boot.js?v=3.0.0"></script>
   <title>A3拡大・見開きPDF — Web Tools</title>
   <link rel="icon" type="image/svg+xml" href="../shared/icons/favicon-a3.svg">
@@ -24,8 +25,8 @@
   <link rel="stylesheet" href="styles.css?v=3.0.0">
 
   <!-- pdf.js & pdf-lib (deferred) -->
-  <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+  <script defer crossorigin="anonymous" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script defer crossorigin="anonymous" integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI" src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
 <body data-app-name="A3拡大・見開きPDF" data-app-version="3.0.0">
   <!-- Loading Overlay -->
@@ -130,7 +131,7 @@
         <!-- Docked Right Side Explorer Drawer (open by default on desktop) -->
         <aside id="pdfRightDrawer" class="t3-right-drawer n1-explorer-drawer" aria-label="エクスプローラー・出力サマリー">
           <div class="t3-right-drawer-head">
-            <div class="t3-panel-tabs" data-t3-tabs role="tablist">
+            <div class="t3-panel-tabs" data-t3-tabs role="tablist" aria-label="サイドパネルタブ">
               <button type="button" class="t3-panel-tab active" data-tab-target="tabExplorer" role="tab" aria-selected="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
                 <span>エクスプローラー</span>
@@ -357,7 +358,7 @@
             <option value="">-- 保存済みの設定 --</option>
           </select>
           <div class="n1-pop-preset-actions">
-            <input type="text" id="preset-name" class="t3-input" placeholder="新しい設定名">
+            <input type="text" id="preset-name" class="t3-input" placeholder="新しい設定名" aria-label="新しいプリセット名">
             <button type="button" id="btn-save-preset" class="t3-btn t3-btn-sm">保存</button>
             <button type="button" id="btn-delete-preset" class="t3-btn t3-btn-sm t3-btn-danger hidden">削除</button>
           </div>
