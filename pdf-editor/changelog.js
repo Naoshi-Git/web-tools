@@ -45,14 +45,13 @@
   function pageLog(doc, k, full) {
     const p = doc.pages[k], info = doc.infos[k], was = doc.initial[k], now = doc.state[k];
     const before = new Map(was.map((o) => [o.id, o])), after = new Map(now.map((o) => [o.id, o]));
-    const nowLeaf = new Map(now.flatMap((o) => o.leaves.map((l) => [l.id, o]))), wasLeaf = new Map(was.flatMap((o) => o.leaves.map((l) => [l.id, o])));
+    // 組み直した文字は、もとの leaf の id を from に持つ。それをたどって元の部品と対応づける
+    const line = (l) => [l.id, ...(l.from || [])];
+    const wasLeaf = new Map(was.flatMap((o) => o.leaves.map((l) => [l.id, o]))), living = new Set(now.flatMap((o) => o.leaves.flatMap(line)));
+    const sources = (n) => uniq(n.leaves.flatMap((l) => line(l).map((id) => wasLeaf.get(id))));
     const changes = [];
-    for (const o of was) {
-      const n = after.get(o.id);
-      if (n === o) continue;
-      const a = describe(o, p, info);
-      if (!n) { if (!o.leaves.some((l) => nowLeaf.has(l.id))) changes.push({ action: 'delete', before: a }); continue; }
-      const b = describe(n, p, info), what = [];
+    const edited = (o, n) => {
+      const a = describe(o, p, info), b = describe(n, p, info), what = [];
       if (!same(a.text, b.text)) what.push('text');
       if (!same(a.style, b.style) || !same(a.fonts, b.fonts) || !same(a.sizes, b.sizes)) what.push('format');
       if (!same(a.colors, b.colors)) what.push('color');
@@ -63,13 +62,21 @@
       }
       if (o.leaves[0] && n.leaves[0] && o.leaves[0].id === n.leaves[0].id && o.leaves[0].order !== n.leaves[0].order) what.push('order');
       if (what.length) changes.push({ action: 'edit', what, before: a, after: b });
+    };
+    for (const o of was) {
+      const n = after.get(o.id);
+      if (n) { if (n !== o) edited(o, n); continue; }
+      const lost = o.leaves.filter((l) => !living.has(l.id));
+      if (lost.length === o.leaves.length) changes.push({ action: 'delete', before: describe(o, p, info) });
+      else if (lost.length) changes.push({ action: 'delete', partOf: o.id, before: describe(M.makeObj(lost), p, info) });
     }
     // まとめる・ばらすは、自動のまとめ方が合わなかった証拠なので、部品の中身まで残す
     const parts = (o) => ({ ...describe(o, p, info), parts: o.leaves.slice(0, 80).map((l) => describeLeaf(l, p)) });
     for (const o of now) {
       if (before.has(o.id)) continue;
-      const from = uniq(o.leaves.map((l) => wasLeaf.get(l.id)));
+      const from = sources(o), mine = new Set(o.leaves.flatMap(line));
       if (!from.length) changes.push({ action: 'add', after: describe(o, p, info) });
+      else if (from.length === 1 && from[0].leaves.every((l) => mine.has(l.id))) edited(from[0], o);      // ばらして戻しただけ
       else changes.push({ action: from.length > 1 ? 'group' : 'ungroup', before: from.map(parts), after: parts(o) });
     }
     if (!changes.length && !full) return null;
@@ -86,7 +93,7 @@
   }
   const NOTE = {
     coordinates: 'pt、ページの左上が原点、y は下向き',
-    actions: 'edit=変更（what に種類）, add=追加, delete=削除, group/ungroup=自動のまとめ方を手で直したもの（parts に元の描画部品）'
+    actions: 'edit=変更（what に種類）, add=追加, delete=削除（partOf があれば、その部品をばらした一部）, group/ungroup=自動のまとめ方を手で直したもの（parts に元の描画部品）'
   };
   const build = (docs, full) => ({ tool: 'PDF 注釈エディター', version: document.body.dataset.appVersion, schema: 'pdf-editor-log/1', note: NOTE, files: docs.filter((d) => d.loaded).map((d) => docLog(d, full)) });
   const text = (docs, full) => JSON.stringify(build(docs, full), null, 2);

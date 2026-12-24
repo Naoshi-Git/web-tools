@@ -63,7 +63,6 @@
     $('peSettings').inert = !!text;
     if (text) el.loadingText.textContent = text;
   }
-  T.host.app = app;
   T.host.setLoading = (t) => { if (!busy) setLoading(t); else if (t) el.loadingText.textContent = t; };
   /** 途中で文字用フォントなどを読み込んでも、画面を操作可能に戻さずに続ける */
   async function withLoading(text, fn) {
@@ -201,11 +200,15 @@
       await withLoading('PDF を読み込んでいます…', async () => {
         await nextFrame();
         if (!doc.loaded) await loadDoc(doc);
-        else if (!doc.viewPdf) doc.viewPdf = await openInPdfjs(new Uint8Array(await doc.work.arrayBuffer()));
+        else if (!doc.viewPdf) {
+          // 控えておいた表示用の PDF が読めなければ、元の PDF から作り直す
+          doc.viewPdf = await doc.work.arrayBuffer().then((b) => openInPdfjs(new Uint8Array(b)))
+            .catch(async () => openInPdfjs((await M.buildWorkPdf(doc.bytes, doc.infos)).bytes));
+        }
       });
     } catch (e) {
       console.warn('PDF を開けませんでした', e);
-      dropDoc(doc);
+      if (!doc.loaded) dropDoc(doc);                             // 編集済みの文書は、表示できなくても手放さない
       toast(`${doc.name}: ${e.message && /[ぁ-ん]/.test(e.message) ? e.message : 'PDF を開けませんでした'}`, 'error', 6000);
       emit('docs');
       return;
@@ -314,6 +317,7 @@
       const fkey = String(leaf.st.font.raw);
       let fm = doc.fontMaps.get(fkey);
       if (!fm) doc.fontMaps.set(fkey, fm = Object.assign(M.fontInfo(doc.pdfDoc, leaf.st.font.raw), { map: new Map() }));
+      leaf.fm = fm;
       const codes = leaf.show.v.filter((t) => t.t === 's').flatMap((t) => M.stringBytes(t.raw));
       const real = glyphs.filter((g) => g && typeof g === 'object');
       const codesOk = fm.bytes && codes.length === real.length * fm.bytes;
@@ -713,7 +717,9 @@
     if (!app.sel.length) return;
     const info = app.infos[app.selPage];
     const objs = app.state[app.selPage].map((o) => (app.sel.includes(o.id) && layerOf(o, info) === 'add' ? { ...o, added: true } : o));
-    commit(app.selPage, M.reorder(objs, app.sel, front));
+    const next = M.reorder(objs, app.sel, front);
+    commit(app.selPage, next);
+    if (front && M.coveredAnnots(info, app.initial[app.selPage], next).some((a) => a.comment)) toast('コメント付きの注釈は、保存すると本文より手前に描かれます', 'warn', 5000);
   }
   /** 新しい部品を置いて選択する */
   function addObjs(pageIndex, objs) {
@@ -1205,7 +1211,14 @@
   async function openFiles(list) {
     const pdfs = list.filter((x) => x.file && isPdf(x.file));
     if (list.length && !pdfs.length) { toast('PDF ファイルを選んでください', 'warn'); return; }
-    const docs = pdfs.map(({ file, handle }) => addDoc({ file, name: file.name, handle, stamp: { t: file.lastModified, n: file.size } }));
+    const docs = [];
+    for (const { file, handle } of pdfs) {
+      // 同じファイルを二重に開くと、上書きしたときに片方の編集が消える
+      let same = null;
+      if (handle && handle.isSameEntry) for (const d of app.docs) if (d.handle && await handle.isSameEntry(d.handle).catch(() => false)) { same = d; break; }
+      if (same) toast(`「${same.name}」はすでに開いています`);
+      docs.push(same || addDoc({ file, name: file.name, handle, stamp: { t: file.lastModified, n: file.size } }));
+    }
     if (!docs.length) return;
     emit('docs');
     if (docs.length > 1) emit('many');
@@ -1325,20 +1338,21 @@
     const mode = el.saveForm.elements.mode.value;
     const name = outName();
     if (!name) return;
-    const doc = app.doc, state = app.state;
+    const doc = app.doc, state = app.state, making = prepare(doc);    // 待つ間に文書が切り替わっても、この文書を保存する
+    making.catch(() => {});
     el.saveGo.disabled = el.saveShare.disabled = true;
     try {
       let target = null;
       if (!share && mode === 'over') {
-        target = app.handle;
+        target = doc.handle;
         const now = await target.getFile();
-        if (app.stamp && (now.lastModified !== app.stamp.t || now.size !== app.stamp.n) &&
+        if (doc.stamp && (now.lastModified !== doc.stamp.t || now.size !== doc.stamp.n) &&
           !window.confirm('開いたあとに、元のファイルが別の場所で更新されています。上書きすると、その更新は失われます。続けますか？')) return;
         if (await target.requestPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('書き込みが許可されませんでした');
       } else if (!share && window.showSaveFilePicker && !coarse()) {
         target = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
       }
-      const bytes = await prepare();
+      const bytes = await making;
       if (share) await navigator.share({ files: [new File([bytes], name, { type: 'application/pdf' })] });
       else if (target) {
         const w = await target.createWritable();
@@ -1349,7 +1363,7 @@
       if (mode === 'over' && !share) { const f = await target.getFile(); doc.stamp = { t: f.lastModified, n: f.size }; }
       doc.savedState = state;
       emit('docs');
-      el.saveDlg.close();
+      if (doc === app.doc) el.saveDlg.close();
       toast(`${share ? '共有しました' : mode === 'over' ? '上書きしました' : '保存しました'}（${(bytes.length / 1048576).toFixed(2)} MB）`, 'success', 4000);
     } catch (e) {
       if (e.name === 'AbortError') return;

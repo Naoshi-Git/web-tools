@@ -26,7 +26,7 @@
   const FALLBACK = { hand: ['klee', 'regular'], klee: ['regular'], kleeB: ['bold'], serif: ['regular'], serifB: ['bold'], regular: [], bold: [] };
   const SKEW = 0.2;
 
-  const host = { app: null, setLoading() {} };
+  const host = { setLoading() {} };
 
   /* ---------- 外部スクリプト ---------- */
   const scripts = new Map();
@@ -151,7 +151,7 @@
   }
 
   /* ---------- 書式の読み取り ---------- */
-  const fontMapOf = (leaf) => (leaf.fm || (host.app.fontMaps && host.app.fontMaps.get(String(leaf.st.font.raw)))) || null;
+  const fontMapOf = (leaf) => leaf.fm || null;
   const fontName = (leaf) => (leaf.kind === 'text' ? (fontMapOf(leaf) || { name: '' }).name : '');
   const isBoldName = (n) => /bold|black|heavy|demi|[-_]?w[6-9]\b/i.test(n);
   const isItalicName = (n) => /italic|oblique/i.test(n);
@@ -511,8 +511,17 @@
   const sameLine = (ln, chars) => ln.chars.length === chars.length && ln.chars.every((c, k) => sameChar(c, chars[k]) && DECOR.every((t) => (c.st[t] || '') === (chars[k].st[t] || '')));
   const textBox = (obj) => obj.leaves.filter((l) => l.chars).reduce((u, l) => M.unionBox(u, M.leafBox(l)), null);
 
+  /** 組み直しでなくなった leaf の id を、代わりの文字に持たせる（from）。修正ログが元の部品をたどるのに使う */
+  function inherit(source, out) {
+    if (out === source) return out;
+    const had = new Set(source.leaves.map((l) => l.id)), kept = new Set(out.leaves.map((l) => l.id));
+    const gone = source.leaves.filter((l) => !kept.has(l.id)).flatMap((l) => [l.id, ...(l.from || [])]);
+    const heir = gone.length && (out.leaves.find((l) => l.chars && !had.has(l.id)) || out.leaves.find((l) => l.chars));
+    return heir ? { ...out, leaves: out.leaves.map((l) => (l === heir ? { ...l, from: gone } : { ...l, from: had.has(l.id) ? l.from : undefined })) } : out;
+  }
   /** 編集後の行（文字と書式の配列）を部品に反映する。変わっていない行はそのまま残す */
-  async function applyLines(source, next, { wrap = 0 } = {}) {
+  async function applyLines(source, next, opts) { return inherit(source, await setLines(source, next, opts)); }
+  async function setLines(source, next, { wrap = 0 } = {}) {
     const { obj: start, back } = upright(source);
     const lines = textLines(start);
     next = next.slice();
@@ -675,7 +684,8 @@
     return { ...obj, _box: undefined, leaves: sortLeaves(obj.leaves.filter((l) => !drop.has(l.id)).concat(fresh)) };
   }
   /** 折り返し幅を変えて組み直す。囲み枠も合わせて伸び縮みする */
-  async function reflow(source, width) {
+  async function reflow(source, width) { return inherit(source, await setWidth(source, width)); }
+  async function setWidth(source, width) {
     const { obj, back } = upright(source);
     const was = textBox(obj);
     const boxes = new Set(obj.leaves.filter((l) => l.kind === 'path' && !l.raster && M.isContainer(l, M.leafBox(l)) && M.contains(M.leafBox(l), was, 1.5)).map((l) => l.id));

@@ -121,7 +121,7 @@
   const editing = (e) => document.querySelector('dialog[open]') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable || !app.doc.loaded;
   async function copyObjs(objs) {
     const p = app.pages[app.selPage], up = uprightOf(p);
-    const mine = clip = { doc: app.doc, page: app.selPage, objs, n: 0, up, ready: null };
+    const mine = clip = { id: `${Date.now()}-${Math.random()}`, doc: app.doc, page: app.selPage, objs, n: 0, up, ready: null };
     mine.ready = Promise.all(objs.map(async (o) => toPortable(o))).catch((e) => { console.warn(e); return null; });
   }
   function onCopy(e) {
@@ -129,7 +129,7 @@
     const objs = PE.selected();
     copyObjs(objs);
     e.clipboardData.setData('text/plain', objs.flatMap((o) => T.textLines(o).map((l) => l.text)).join('\n') || '（PDF 注釈エディターの部品）');
-    e.clipboardData.setData('application/x-pdf-editor', '1');
+    e.clipboardData.setData('application/x-pdf-editor', clip.id);
     e.preventDefault();
     if (e.type === 'cut') PE.commit(app.selPage, app.state[app.selPage].filter((o) => !app.sel.includes(o.id)), []);
   }
@@ -141,7 +141,7 @@
     const list = await c.ready;
     if (!list) { toast('この部品は別のページへ貼り付けられません', 'warn'); return; }
     const objs = (await Promise.all(list.filter((l) => l.length).map(fromPortable))).map((o) => moveBy(o, c.up));
-    if (!objs.length) return;
+    if (!objs.length || p.doc !== app.doc) return;
     // 元のページと同じ位置に置く。はみ出すときだけ内側へ寄せる
     const b = boxOf(objs), dx = clamp(0, -b[0], Math.max(-b[0], p.w - b[2])), dy = clamp(0, Math.min(-p.h - b[1], -b[3]), -b[3]);
     PE.addObjs(p.index, objs.map((o) => moveBy(o, M.mul([1, 0, 0, 1, dx, dy], M.inv(uprightOf(p))))));
@@ -152,7 +152,8 @@
     if (editing(e)) return;
     const d = e.clipboardData;
     const img = [...d.files].find((f) => f.type.startsWith('image/'));
-    if (clip && d.types.includes('application/x-pdf-editor')) { e.preventDefault(); await pasteClip(); } else if (img) { e.preventDefault(); placeObjs([await imageObj(img)]); } else if (d.getData('text/plain').trim()) {
+    const own = d.getData('application/x-pdf-editor');
+    if (own) { e.preventDefault(); if (clip && clip.id === own) await pasteClip(); else toast('ほかのタブでコピーした部品は貼り付けられません。PDF をこのタブで開いてください', 'warn', 5000); } else if (img) { e.preventDefault(); placeObjs([await imageObj(img)]); } else if (d.getData('text/plain').trim()) {
       e.preventDefault();
       const t = PE.prefs().text || {}, st = { src: 0, f: t.f || 'gothic', b: t.b !== false, i: false, color: app.color, size: t.size || 10 };
       try { placeObjs([await T.compose(d.getData('text/plain').replace(/\r\n?/g, '\n').replace(/\t/g, ' ').split('\n').slice(0, 60).map((r) => [...r].map((u) => ({ u, st }))))]); } catch (err) { toast(err.message, 'error'); }

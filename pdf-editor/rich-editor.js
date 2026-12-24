@@ -403,25 +403,30 @@
     area.querySelectorAll('[data-s]').forEach((s) => { if (styles[s.dataset.s]) Object.assign(s.style, cssOf(styles[s.dataset.s].st)); });
   }
 
+  const go = form.querySelector('[type="submit"]');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const mine = job, { rows } = parse();
-    dlg.close();
-    if (!mine || mine.doc !== app.doc) return;
-    const guard = () => { if (mine.doc !== app.doc || mine.state !== app.state) throw new Error('途中で別の操作があったため、文字の変更を取りやめました'); };
+    if (!mine || mine.busy) return;
+    mine.busy = true;
+    go.disabled = true;
+    go.textContent = '組んでいます…';
+    // 組み終わるまで画面を閉じない。使えない字があっても、書いた文章を失わない
+    const guard = () => { if (job !== mine || !dlg.open) throw Object.assign(new Error(), { name: 'AbortError' }); if (mine.doc !== app.doc || mine.state !== app.state) throw new Error('途中で別の操作があったため、文字の変更を取りやめました'); };
     try {
       if (mine.type === 'edit') {
-        if (JSON.stringify(rows.map((r) => r.map((c) => [c.u, c.st]))) === mine.first) return;
+        if (JSON.stringify(rows.map((r) => r.map((c) => [c.u, c.st]))) === mine.first) { dlg.close(); return; }
         const was = T.textLines(T.upright(mine.obj).obj).map((l) => l.text), now = rows.map((r) => r.map((c) => c.u).join(''));
         const out = await T.applyLines(mine.obj, rows, { wrap: ui.wrap.checked && !ui.wrapRow.hidden ? mine.width : 0 });
-        if (out === mine.obj) return;
+        if (out === mine.obj) { dlg.close(); return; }
         guard();
         if (was.some((t, k) => t !== now[k] && /\d/.test(t + (now[k] || '')))) app.numericEdit = true;
         if (!out.leaves.length || !out.leaves.some((l) => M.leafBox(l))) PE.commit(mine.page, app.state[mine.page].filter((o) => o.id !== mine.obj.id), []);
         else PE.replaceObjs(mine.page, [out]);
+        dlg.close();
         return;
       }
-      if (!rows.some((r) => r.some((c) => c.u.trim()))) return;
+      if (!rows.some((r) => r.some((c) => c.u.trim()))) { dlg.close(); return; }
       const p = app.pages[mine.page];
       const obj = await T.compose(rows, { frame: ui.frame.value, color: rows.flat()[0].st.color });
       guard();
@@ -434,9 +439,14 @@
       PE.addObjs(mine.page, [placed]);
       app.tool = 'select';
       PE.setTool('select');
+      dlg.close();
     } catch (err) {
+      if (err.name === 'AbortError') return;
       console.warn(err);
       toast(err.message && /[ぁ-ん]/.test(err.message) ? err.message : '文字を組めませんでした', 'error', 6000);
+    } finally {
+      mine.busy = false;
+      if (job === mine) { go.disabled = false; go.textContent = '反映する'; }
     }
   });
   dlg.addEventListener('close', () => { ui.swatch.hidden = true; });

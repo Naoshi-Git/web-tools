@@ -77,6 +77,18 @@
     }
     return 0;
   }
+  /** PDF は JPEG の EXIF（向き）を無視するので、ブラウザが回さないように外してから開く */
+  function withoutExif(b) {
+    const keep = [b.subarray(0, 2)];
+    let k = 2;
+    while (k + 4 < b.length && b[k] === 0xff && b[k + 1] >= 0xe0 && b[k + 1] <= 0xef) {
+      const n = 2 + (b[k + 2] << 8 | b[k + 3]);
+      if (b[k + 1] !== 0xe1) keep.push(b.subarray(k, k + n));
+      k += n;
+    }
+    keep.push(b.subarray(k));
+    return new Blob(keep, { type: 'image/jpeg' });
+  }
   async function inflate(bytes) {
     const s = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
     return new Uint8Array(await new Response(s).arrayBuffer());
@@ -112,7 +124,8 @@
     f = M.nameOf(f);
     if (f === 'DCTDecode') {
       if (![1, 3].includes(jpegComponents(s.contents))) return null;
-      return { w, h: hh, bmp: await createImageBitmap(new Blob([s.contents], { type: 'image/jpeg' }), { colorSpaceConversion: 'none', imageOrientation: 'none' }).catch(() => createImageBitmap(new Blob([s.contents], { type: 'image/jpeg' }))) };
+      const file = withoutExif(s.contents), bmp = await createImageBitmap(file, { colorSpaceConversion: 'none' }).catch(() => createImageBitmap(file));
+      return bmp.width === w && bmp.height === hh ? { w, h: hh, bmp } : null;
     }
     if (f !== 'FlateDecode') return null;
     let parms = get('DecodeParms');
@@ -209,7 +222,7 @@
   }
 
   /* ================= 計画 ================= */
-  let plan = [], planSeq = 0, working = false;
+  let plan = [], planSeq = 0, working = false, broken = false;
   const chosen = () => app.docs.filter((d) => { const c = ui.docs.querySelector(`[data-doc="${d.id}"]`); return c && c.checked; });
   async function pageCount(doc) {
     if (doc.infos.length) return doc.infos.length;
@@ -239,8 +252,10 @@
     plan.forEach((o, k) => {
       if (o.typed === undefined) {
         const pages = o.parts[0].pages, all = o.parts.length > 1 || !pages;
-        o.name = PE.cleanName(t.replace(/\{元\}/g, stem(o.parts[0].doc.name)).replace(/\{番号\}/g, String(k + 1).padStart(width, '0')).replace(/\{ID\}/gi, o.key ? idOf(o.key) : '')
-          .replace(/\{ページ\}/g, all ? '' : pages.length > 1 ? `${pages[0] + 1}-${pages[pages.length - 1] + 1}` : String(pages[0] + 1))).replace(/^[_\-\s]+|[_\-\s]+$/g, '') || `書き出し_${k + 1}`;
+        const word = { 元: stem(o.parts[0].doc.name), 番号: String(k + 1).padStart(width, '0'), ID: o.key ? idOf(o.key) : '', ページ: all ? '' : pages.length > 1 ? `${pages[0] + 1}-${pages[pages.length - 1] + 1}` : String(pages[0] + 1) };
+        // 入れるもののない項目は、隣の区切り記号ごと省く
+        const bare = t.replace(/\{(元|番号|ID|ページ)\}/gi, (m, w) => (word[w.toUpperCase()] ? m : '\0')).replace(/^\0[_\-\s]*|[_\-\s]*\0/g, '');
+        o.name = PE.cleanName(bare.replace(/\{(元|番号|ID|ページ)\}/gi, (_, w) => word[w.toUpperCase()])) || `書き出し_${k + 1}`;
       } else o.name = o.typed;
       let name = o.name;
       for (let n = 2; seen.has(name.toLowerCase()); n++) name = `${o.name}(${n})`;
@@ -249,18 +264,19 @@
     });
   }
   async function makePlan(scan) {
+    if (working) return;
     const my = ++planSeq, mode = ui.mode.value, docs = chosen();
     ui.scan.hidden = mode !== 'qr';
     ui.paramRow.hidden = !['every', 'range'].includes(mode);
     ui.paramLabel.textContent = mode === 'every' ? '何ページごと' : 'ページの範囲（区切りは / ）';
     ui.param.placeholder = mode === 'every' ? '2' : '1-3 / 4-6 / 7,9';
     const out = [];
-    let msg = '';
-    try {
-      for (const doc of docs) {
+    let msg = '', bad = false, waiting = false;
+    for (const doc of docs) {
+      try {
         if (mode === 'each') out.push({ parts: [{ doc, pages: null }], count: await pageCount(doc) });
         else if (mode === 'merge') { if (!out.length) out.push({ parts: [], count: 0 }); out[0].parts.push({ doc, pages: null }); out[0].count += await pageCount(doc); } else if (mode === 'qr') {
-          if (!scan && !(doc.qr && doc.qr.state === doc.state)) { msg = '「QR を読み取る」を押すと、区分ごとの一覧を作ります。'; continue; }
+          if (!scan && !(doc.qr && doc.qr.state === doc.state)) { msg = '「QR を読み取る」を押すと、区分ごとの一覧を作ります。'; waiting = true; continue; }
           const pages = await scanDoc(doc, say);
           for (const s of segments(pages)) out.push({ parts: [{ doc, pages: s.pages }], key: s.key, count: s.pages.length, codes: s.pages.map((k) => pages[k]) });
         } else {
@@ -269,13 +285,21 @@
           if (mode === 'range' && !text) msg = 'ページの範囲を入力してください。';
           sets.forEach((pages) => out.push({ parts: [{ doc, pages }], count: pages.length }));
         }
-        if (my !== planSeq) return;
+      } catch (e) {
+        // 一部だけの一覧で書き出すと抜けに気づけないので、直すまで保存させない
+        bad = true;
+        msg = `「${doc.name}」: ${e.message && /[ぁ-ん]/.test(e.message) ? e.message : /password|encrypt/i.test(e.message) ? 'パスワードや編集制限のかかった PDF は書き出せません' : 'ページを数えられませんでした'}。対象から外すか、指定を直してください。`;
+        break;
       }
+      if (my !== planSeq) return;
+    }
+    if (my !== planSeq) return;
+    if (!bad && !waiting) {
       if (mode === 'qr' && out.length && !out.some((o) => o.key)) msg = 'QR コードを読み取れませんでした。枚数か範囲で分けてください。';
       else if (mode === 'qr' && out.some((o) => !o.key)) msg = 'QR のない区分があります。名前を確かめてください。';
-    } catch (e) { msg = e.message && /[ぁ-ん]/.test(e.message) ? e.message : 'ページを数えられませんでした'; }
-    if (my !== planSeq) return;
+    }
     plan = out;
+    broken = bad || waiting;
     fillNames();
     drawPlan();
     say(msg);
@@ -288,47 +312,121 @@
       const pages = o.parts.length > 1 ? `${o.parts.length} 件` : o.parts[0].pages ? `p.${o.parts[0].pages[0] + 1}${o.count > 1 ? '〜' : ''}` : '';
       return h('div', { class: 'pe-ex-row' }, i, h('small', {}, `${pages} ${o.count} ページ`.trim()), h('small', { class: 'pe-ex-size' + (o.warn ? ' is-warn' : ''), title: o.warn || '' }, o.warn ? `${mb(o.size)} ⚠` : o.size ? mb(o.size) : ''));
     }));
-    const ok = plan.length > 0 && !working;
+    const ok = plan.length > 0 && !working && !broken;
     ui.zip.disabled = ui.folder.disabled = ui.each.disabled = ui.over.disabled = !ok;
     ui.over.hidden = !(ui.mode.value === 'each' && plan.length && plan.every((o) => o.parts[0].doc.handle));
     ui.zip.textContent = plan.length > 1 ? `ZIP で保存（${plan.length} 件）` : 'ZIP で保存';
   }
 
   /* ================= 書き出し ================= */
+  const loaded = new Map();
+  /** 書き出しに使う文書の内容。1 回の書き出しの間は、最初に読んだ時点のものを使い続ける */
+  async function sourceOf(doc) {
+    if (!loaded.has(doc)) loaded.set(doc, { state: doc.state, bytes: await PE.prepare(doc), pdf: null });
+    return loaded.get(doc);
+  }
   async function build(o) {
-    if (o.parts.length === 1 && !o.parts[0].pages) return PE.prepare(o.parts[0].doc);
+    if (o.parts.length === 1 && !o.parts[0].pages) return (await sourceOf(o.parts[0].doc)).bytes;
     const out = await PDFLib.PDFDocument.create({ updateMetadata: false });
+    const made = [];
     for (const { doc, pages } of o.parts) {
-      const bytes = await PE.prepare(doc);
-      let src = loaded.get(doc);
-      if (!src || src.bytes !== bytes) loaded.set(doc, src = { bytes, pdf: await PDFLib.PDFDocument.load(bytes, { updateMetadata: false }) });
-      (await out.copyPages(src.pdf, pages || range(src.pdf.getPageCount()))).forEach((p) => out.addPage(p));
+      const src = await sourceOf(doc);
+      if (!src.pdf) src.pdf = await PDFLib.PDFDocument.load(src.bytes, { updateMetadata: false });
+      const own = src.pdf.getPages(), copier = PDFLib.PDFObjectCopier.for(src.pdf.context, out.context), nodes = [];
+      for (const k of pages || range(own.length)) {
+        const node = copier.copy(own[k].node);
+        out.addPage(PDFLib.PDFPage.of(node, out.context.register(node), out));
+        nodes.push(node);
+      }
+      made.push({ nodes, get: (key) => { const v = src.pdf.catalog.get(N(key)); return v ? M.deref(out.context, copier.copy(v)) : null; } });
     }
+    mergeCatalog(out, made);
+    prune(out);
     return out.save({ updateFieldAppearances: false, useObjectStreams: true });
   }
-  const loaded = new Map();
+  const N = (s) => PDFLib.PDFName.of(s);
+  /** 表示の切り替え（レイヤー）と入力欄は文書の側に登録があるので、ページと一緒に写す */
+  function mergeCatalog(out, made) {
+    const ctx = out.context, D = (d, k) => { const v = d && M.dictGet(ctx, d, k); return v || null; };
+    const items = (v) => (v instanceof PDFLib.PDFArray ? v.asArray() : []);
+    const layers = made.map((m) => m.get('OCProperties')).filter(Boolean);
+    if (layers.length === 1) out.catalog.set(N('OCProperties'), ctx.register(layers[0]));
+    else if (layers.length) {
+      const all = [], off = [], order = [], locked = [];
+      for (const l of layers) {
+        const d = D(l, 'D'), ocgs = items(D(l, 'OCGs')), on = new Set(items(D(d, 'ON')));
+        all.push(...ocgs);
+        off.push(...(M.nameOf(D(d, 'BaseState')) === 'OFF' ? ocgs.filter((r) => !on.has(r)) : items(D(d, 'OFF'))));
+        order.push(...items(D(d, 'Order')));
+        locked.push(...items(D(d, 'Locked')));
+      }
+      out.catalog.set(N('OCProperties'), ctx.register(ctx.obj({ OCGs: all, D: { OFF: off, Order: order, Locked: locked } })));
+    }
+    const fields = [], names = new Set();
+    let form = null;
+    for (const m of made) {
+      const roots = new Set();
+      for (const node of m.nodes) for (const r of items(D(node, 'Annots'))) {
+        const d = M.deref(ctx, r);
+        if (!(r instanceof PDFLib.PDFRef) || !d || M.nameOf(D(d, 'Subtype')) !== 'Widget') continue;
+        let top = r;
+        for (let n = 0; n < 30; n++) { const up = M.deref(ctx, top).get(N('Parent')); if (!(up instanceof PDFLib.PDFRef)) break; top = up; }
+        roots.add(top);
+      }
+      if (!roots.size) continue;
+      const src = m.get('AcroForm');
+      if (!form) form = src; else if (src) {
+        // 書式の資源は、足りないものだけ補う
+        const a = D(form, 'DR'), b = D(src, 'DR');
+        if (!a && b) form.set(N('DR'), b);
+        else if (b) for (const [k, v] of b.entries()) { const to = D(a, k.decodeText()), from = M.deref(ctx, v); if (!to) a.set(k, v); else if (to.entries && from.entries) from.entries().forEach(([x, y]) => { if (!to.has(x)) to.set(x, y); }); }
+      }
+      for (const r of roots) {
+        // 別の PDF と同じ名前の入力欄は、値がつながってしまうので名前を変える
+        const d = M.deref(ctx, r), t = D(d, 'T'), was = t && t.decodeText ? t.decodeText() : '';
+        let name = was;
+        for (let n = 2; names.has(name); n++) name = `${was}_${n}`;
+        names.add(name);
+        if (name !== was) d.set(N('T'), PDFLib.PDFHexString.fromText(name));
+        fields.push(r);
+      }
+    }
+    if (form) { form.set(N('Fields'), ctx.obj(fields)); form.delete(N('XFA')); form.delete(N('CO')); out.catalog.set(N('AcroForm'), ctx.register(form)); }
+  }
+  /** リンクなどを通じて付いてきた、書き出し対象でないページと、どこからも使われていないものを消す */
+  function prune(out) {
+    const ctx = out.context, mine = new Set(out.getPages().map((p) => p.ref)), seen = new Set();
+    for (const [ref, v] of ctx.enumerateIndirectObjects()) if (v instanceof PDFLib.PDFDict && !mine.has(ref) && M.nameOf(v.get(N('Type'))) === 'Page') ctx.delete(ref);
+    const todo = Object.values(ctx.trailerInfo).filter(Boolean);
+    while (todo.length) {
+      const v = todo.pop();
+      if (v instanceof PDFLib.PDFRef) { if (!seen.has(v)) { seen.add(v); const x = ctx.lookup(v); if (x) todo.push(x); } } else if (v instanceof PDFLib.PDFArray) todo.push(...v.asArray());
+      else if (v instanceof PDFLib.PDFDict) todo.push(...v.values());
+      else if (v && v.dict instanceof PDFLib.PDFDict) todo.push(...v.dict.values());
+    }
+    for (const [ref] of ctx.enumerateIndirectObjects()) if (!seen.has(ref)) ctx.delete(ref);
+  }
   /** 1 件ずつ作って sink に渡す */
   async function run(sink) {
     const limit = ui.limit.checked ? Math.max(0.1, parseFloat(ui.mb.value) || 4) * 1048576 : 0;
-    const states = new Map(plan.flatMap((o) => o.parts.map((p) => [p.doc, p.doc.state])));
+    const jobs = plan.slice();                                    // 画面を開き直されても、対象を変えない
     const warns = [];
     working = true;
     drawPlan();
     ui.cancel.disabled = true;
     form.querySelectorAll('fieldset').forEach((f) => { f.disabled = true; });
-    const t0 = performance.now();
     try {
-      for (let k = 0; k < plan.length; k++) {
-        const o = plan[k];
-        say(`書き出しています… ${k + 1} / ${plan.length}`);
+      for (let k = 0; k < jobs.length; k++) {
+        const o = jobs[k];
+        say(`書き出しています… ${k + 1} / ${jobs.length}`);
         await yieldUi();
         let bytes = await build(o);
         o.warn = '';
         if (limit && bytes.length > limit) {
           let codes = o.codes;
           if (!codes) {
-            // 分割に QR を使わないときも、先頭ページの QR が読めなくなっていないかを見る
-            try { await T.loadScript(JSQR_URL, JSQR_SRI); const pdf = await PE.openInPdfjs(bytes.slice()); try { codes = [await readPage(pdf, 1)]; } finally { pdf.destroy().catch(() => {}); } } catch (_) { codes = null; }
+            // 分割に QR を使わないときも、QR が読めなくなっていないかを見る
+            try { await T.loadScript(JSQR_URL, JSQR_SRI); const pdf = await PE.openInPdfjs(bytes.slice()); try { codes = []; for (let n = 1; n <= pdf.numPages; n++) { codes.push(await readPage(pdf, n)); await yieldUi(); } } finally { pdf.destroy().catch(() => {}); } } catch (_) { codes = null; }
           }
           const r = await shrink(bytes, limit, codes);
           bytes = r.bytes;
@@ -338,7 +436,7 @@
         o.size = bytes.length;
         await sink({ name: o.name + '.pdf', bytes, plan: o });
       }
-      return { warns, states, ms: performance.now() - t0 };
+      return { warns, jobs, states: new Map([...loaded].map(([d, s]) => [d, s.state])) };
     } finally {
       working = false;
       loaded.clear();
@@ -354,9 +452,9 @@
     PE.refreshAll();
     if (warns.length) { say(`${warns.length} 件は指定の容量に収まっていません。一覧の ⚠ を確かめてください。`); toast(`${text}（${warns.length} 件は容量超過）`, 'warn', 6000); } else { dlg.close(); toast(text, 'success', 4500); }
   }
-  const logFile = () => ({ name: '修正ログ.json', bytes: new TextEncoder().encode(PE.log.text([...new Set(plan.flatMap((o) => o.parts.map((p) => p.doc)))], false)) });
+  const logFile = (jobs) => ({ name: '修正ログ.json', bytes: new TextEncoder().encode(PE.log.text([...new Set(jobs.flatMap((o) => o.parts.map((p) => p.doc)))], false)) });
   const guard = (fn) => async () => {
-    if (working || !plan.length) return;
+    if (working || broken || !plan.length) return;
     try { await fn(); } catch (e) {
       if (e.name === 'AbortError') return;
       console.warn('書き出しに失敗', e);
@@ -368,9 +466,9 @@
   ui.zip.addEventListener('click', guard(async () => {
     const files = [];
     const r = await run(async (f) => files.push(f));
-    if (ui.log.checked) files.push(logFile());
-    PE.download(zip(files), `${plan.length === 1 ? plan[0].name : '添削PDF_' + new Date().toLocaleDateString('sv').replace(/-/g, '')}.zip`);
-    finish(r, `${plan.length} 件を ZIP にまとめました`);
+    if (ui.log.checked) files.push(logFile(r.jobs));
+    PE.download(zip(files), `${r.jobs.length === 1 ? r.jobs[0].name : '添削PDF_' + new Date().toLocaleDateString('sv').replace(/-/g, '')}.zip`);
+    finish(r, `${r.jobs.length} 件を ZIP にまとめました`);
   }));
   ui.folder.addEventListener('click', guard(async () => {
     const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
@@ -379,7 +477,7 @@
     if (clash.length && !window.confirm(`同じ名前のファイルが ${clash.length} 件あります。置き換えますか？\n${clash.slice(0, 5).join('\n')}${clash.length > 5 ? '\n…' : ''}`)) return;
     let n = 0;
     const r = await run(async (f) => { await write(await dir.getFileHandle(f.name, { create: true }), f.bytes); n++; });
-    if (ui.log.checked) { const f = logFile(); await write(await dir.getFileHandle(f.name, { create: true }), f.bytes); }
+    if (ui.log.checked) { const f = logFile(r.jobs); await write(await dir.getFileHandle(f.name, { create: true }), f.bytes); }
     finish(r, `${n} 件をフォルダーに保存しました`);
   }));
   async function write(handle, bytes) {
@@ -392,19 +490,25 @@
     finish(r, `${n} 件を保存しました`);
   }));
   ui.over.addEventListener('click', guard(async () => {
-    const moved = [];
+    const moved = [], seen = new Map();
     for (const o of plan) {
       const d = o.parts[0].doc, f = await d.handle.getFile();
+      seen.set(d, { t: f.lastModified, n: f.size });
       if (d.stamp && (f.lastModified !== d.stamp.t || f.size !== d.stamp.n)) moved.push(d.srcName);
       if (await d.handle.requestPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('書き込みが許可されませんでした');
     }
     if (!window.confirm(`元のファイル ${plan.length} 件を上書きします。${moved.length ? `\n開いたあとに別の場所で更新されたものが ${moved.length} 件あり、その更新は失われます。` : ''}\n続けますか？`)) return;
-    const r = await run(async (f) => { const d = f.plan.parts[0].doc; await write(d.handle, f.bytes); const x = await d.handle.getFile(); d.stamp = { t: x.lastModified, n: x.size }; });
-    finish(r, `${plan.length} 件を上書きしました`);
+    const r = await run(async (f) => {
+      const d = f.plan.parts[0].doc, now = await d.handle.getFile();
+      if (seen.get(d).t !== now.lastModified || seen.get(d).n !== now.size) throw new Error(`「${d.srcName}」が途中で更新されたため、上書きを止めました`);
+      await write(d.handle, f.bytes); const x = await d.handle.getFile(); d.stamp = { t: x.lastModified, n: x.size };
+    });
+    finish(r, `${r.jobs.length} 件を上書きしました`);
   }));
 
   function open() {
-    if (!app.docs.length) return;
+    if (!app.docs.length || dlg.open) return;
+    if (working) { dlg.showModal(); return; }                  // 書き出しの途中で閉じられたら、その続きを見せる
     ui.docs.replaceChildren(...app.docs.map((d) => {
       const c = h('input', { type: 'checkbox', checked: true });
       c.dataset.doc = d.id;

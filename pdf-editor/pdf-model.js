@@ -1214,7 +1214,6 @@
     const t = l.shape ? l.shape.lw : l.stroke ? l.st.lw * scaleOf(l.st.ctm) : Math.min(1.6, (h ? b[3] - b[1] : b[2] - b[0]));
     const mid = h ? (b[1] + b[3]) / 2 : (b[0] + b[2]) / 2;
     const line = shapeLeaf({ type: 'line', pts: h ? [[b[0], mid], [b[2], mid]] : [[mid, b[1]], [mid, b[3]]], css: l.recolor || mainColor(l) || '#d32f2f', lw: Math.max(0.5, t), dash }, l);
-    line.annot = undefined;
     return { ...obj, _box: undefined, leaves: [line].concat(span.riders) };
   }
 
@@ -1244,7 +1243,7 @@
   /** 複製した部品。同じ描画元を参照しつつ別の部品として末尾に置く */
   function cloneObj(obj, dx, dy) {
     const c = moveShape(obj, dx, dy);
-    return makeObj(c.leaves.map((l) => ({ ...l, id: ++leafSeq, order: 1e9 + leafSeq, isNew: true, annot: undefined })));
+    return makeObj(c.leaves.map((l) => ({ ...l, id: ++leafSeq, order: 1e9 + leafSeq, isNew: true, annot: undefined, from: undefined })));
   }
 
   const recolorObj = (obj, css) => ({
@@ -1269,6 +1268,18 @@
       t = t || [l.m[4], l.m[5]];
     }
     return t;
+  }
+  /** 手前へ送った本文が重なる注釈。注釈は本文より必ず上に描かれるので、そのままでは順序を守れない */
+  function coveredAnnots(info, was, now) {
+    if (!info.annots.length) return [];
+    const order = new Map(was.flatMap((o) => o.leaves.map((l) => [l.id, l])));
+    const up = now.flatMap((o) => o.leaves).filter((l) => l.order > 1e6 && order.has(l.id) && order.get(l.id).annot === undefined && order.get(l.id).order !== l.order);
+    if (!up.length) return [];
+    const at = new Map(now.flatMap((o) => o.leaves.map((l) => [l.id, l])));
+    return info.annots.filter((a) => a.leaves.some((w) => {
+      const l = at.get(w.id), b = l && leafBox(l);
+      return b && up.some((u) => { const c = leafBox(u); return u.order > l.order && c && b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]; });
+    }));
   }
   /** 注釈を注釈のまま動かす（コメントや返信を保つ） */
   function shiftAnnot(ctx, d, [dx, dy]) {
@@ -1369,6 +1380,8 @@
       now.forEach((o) => o.leaves.forEach((l) => nowLeaves.set(l.id, l)));
 
       // 触った注釈だけをページ本体の描画に置き換え、触っていない注釈はそのまま残す
+      // 注釈から来た部品かどうかは、読み込んだときの部品で決める（編集で作り直した leaf は印を持たない）
+      const annotOf = (l) => (wasLeaves.has(l.id) ? wasLeaves.get(l.id).annot : undefined);
       const touched = new Set();
       wasLeaves.forEach((l, id) => { if (l.annot !== undefined && nowLeaves.get(id) !== l) touched.add(l.annot); });
       const kept = new Map();
@@ -1376,25 +1389,23 @@
         const t = annotShift(info.annots.find((a) => a.k === k).leaves, nowLeaves);
         if (t) { kept.set(k, t); touched.delete(k); }
       });
-      const extra = [...nowLeaves.values()].filter((l) => l.annot !== undefined ? touched.has(l.annot) : !wasLeaves.has(l.id)).sort((a, b) => a.order - b.order);
+      coveredAnnots(info, was, now).forEach((a) => { if (!a.comment) { kept.delete(a.k); touched.add(a.k); } });
+      const extra = [...nowLeaves.values()].filter((l) => (annotOf(l) !== undefined ? touched.has(annotOf(l)) : !wasLeaves.has(l.id))).sort((a, b) => a.order - b.order);
 
       // 余分な Q があるページは、q で包むと元の座標が変わるので、書き足しだけでも本文ごと書き直す。
       // 解析しきれなかったページは、書き直すと内容が欠けるので元の命令列を残す
       const canRewrite = !info.error && !info.lock;
-      const bodyChanged = [...wasLeaves.values()].some((l) => l.annot === undefined && nowLeaves.get(l.id) !== l) || (canRewrite && extra.some((l) => info.track.under > 0 || (l.annot === undefined && l.order < 1e6)));
+      const bodyChanged = [...wasLeaves.values()].some((l) => l.annot === undefined && nowLeaves.get(l.id) !== l) || (canRewrite && extra.some((l) => info.track.under > 0 || l.order < 1e6));
 
       const sink = new ResourceSink(ctx, node.Resources());
       const parts = [];
-      let rest = extra;
+      let list = extra;
       if (bodyChanged) {
-        // 本文の間に入る部品（打ち直した文字、背面へ送った図形）は、元の重なり順の位置に書く
-        const inner = extra.filter((l) => l.annot === undefined && l.order < 1e6);
-        rest = extra.filter((l) => !inner.includes(l));
-        const body = info.leaves.filter((l) => !wasLeaves.has(l.id)).concat([...nowLeaves.values()].filter((l) => l.annot === undefined && wasLeaves.has(l.id)), inner);
-        body.sort((a, b) => a.order - b.order);
-        for (const l of body) parts.push(emitLeaf(await settle(l), sink, fontRefs));
+        // 本文も書き直すときは、書き足した部品や描画に変えた注釈と合わせて、重なり順に書く
+        list = info.leaves.filter((l) => !wasLeaves.has(l.id)).concat([...nowLeaves.values()].filter((l) => annotOf(l) === undefined && wasLeaves.has(l.id)), extra);
+        list.sort((a, b) => a.order - b.order);
       }
-      for (const l of rest) parts.push(emitLeaf(await settle(l), sink, fontRefs));
+      for (const l of list) parts.push(emitLeaf(await settle(l), sink, fontRefs));
       const newStream = ctx.register(ctx.flateStream(latin1Bytes(parts.join('\n'))));
 
       if (bodyChanged) {
@@ -1517,6 +1528,6 @@
     stringBytes, parsePage, buildObjects, groupLeaves, makeObj, rawBox, leafBox, objBox, fullCtm, lineScale,
     segsD, mapSegs, flatten, transformObj, moveShape, lineKind, lineSpan, segEnds, setSegEnds, stretchLine, shapeLeaf, cloneObj, recolorObj, setWidthObj,
     bakePath, thinH, isContainer, mainColor, canDash, setDashObj, dashOf, imageLeaf, textState, reorder, INITIAL,
-    savePdf, buildWorkPdf, lostComments, fontInfo, plainState, deref, dictGet, nameOf, nextLeafId: () => ++leafSeq
+    savePdf, buildWorkPdf, lostComments, coveredAnnots, fontInfo, plainState, deref, dictGet, nameOf, nextLeafId: () => ++leafSeq
   };
 })(typeof window !== 'undefined' ? window : globalThis);
