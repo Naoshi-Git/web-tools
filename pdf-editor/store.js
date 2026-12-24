@@ -318,7 +318,7 @@
     const oldS = sessions.filter((s) => s.id !== session && !busy.has(s.id) && now - s.updated > days * 864e5).map((s) => s.id);
     const held = new Set(sessions.filter((s) => s.id === session || busy.has(s.id)).flatMap((s) => s.docs.concat(s.refs)));
     const live = new Set(sessions.filter((s) => !oldS.includes(s.id)).flatMap((s) => s.docs.concat(s.refs)));
-    const dead = works.filter((w) => !open.has(w.id) && !held.has(w.id) && (now - w.updated > days * 864e5 || (!live.has(w.id) && !w.unsaved && !w.hand && !(w.edits && w.edits.pages.length))));
+    const dead = works.filter((w) => !open.has(w.id) && !held.has(w.id) && (now - w.updated > days * 864e5 || (!live.has(w.id) && !w.unsaved && !(w.hand && w.kind === 'edit') && !(w.edits && w.edits.pages.length))));
     const keep = works.filter((w) => !dead.includes(w)).sort((a, b) => (open.has(b.id) || held.has(b.id)) - (open.has(a.id) || held.has(a.id)) || b.updated - a.updated);
     const files = new Set();
     let total = 0;
@@ -341,7 +341,8 @@
   /** 保管した記録から文書を作る。編集は、その文書を表示するときに戻す */
   async function revive(w) {
     const bytes = await fileOf(w.sha);
-    if (!bytes) return null;
+    // 続けて押されたときも二重に開かないよう、加える直前に確かめる
+    if (!bytes || app.docs.some((d) => d.uid === w.id)) return null;
     const doc = PE.addDoc({ bytes, name: w.name, handle: w.handle, stamp: w.stamp });
     Object.assign(doc, { uid: w.id, sha: w.sha, srcName: w.srcName, sections: w.sections, marks: w.marks, edits: w.edits, unsaved: !!w.unsaved, hand: !!w.hand, probed: !!w.sections });
     doc.kept = { state: doc.state, flags: '', key: [w.name, w.sections, w.marks, undefined, !!w.unsaved, PE.isDirty(doc)] };
@@ -366,7 +367,7 @@
     if (had) { PE.activate(had); return; }
     if ((await others()).has(id)) { toast('この作業は、別のタブで開いています', 'warn'); listRecent(); return; }
     const w = (await readAll('works')).find((x) => x.id === id), d = w && await revive(w);
-    if (d) { touch(0); await PE.activate(d); } else toast('この作業はもう残っていません', 'warn');
+    if (d) { touch(0); await PE.activate(d); } else if (!app.docs.some((x) => x.uid === id)) toast('この作業はもう残っていません', 'warn');
     listRecent();
   }
   async function forget(ids) {
@@ -452,7 +453,7 @@
       if (withPdf) files.set(d.sha, bytes);
       const edits = kind === 'edit' ? encode(d) : null, out = { kind, role: d.role || undefined, name: d.name, srcName: d.srcName, type: d.type, sha256: d.sha, size: bytes.length, sections: d.sections, marks: d.marks, hand: d.hand || undefined };
       if (edits) {
-        out.edits = { ...edits, blobs: await Promise.all(edits.blobs.map(b64)) };
+        out.edits = { ...edits, baked: undefined, blobs: await Promise.all(edits.blobs.map(b64)) };
         // 解析のしかたが変わったあとの版でも開けるよう、できあがりの PDF も入れておく
         if (withPdf && edits.pages.length) { const id = 'edited:' + (d.uid || docs.length); files.set(id, await PE.prepare(d)); out.edited = id; }
       }
@@ -519,7 +520,8 @@
   bus.addEventListener('units', () => touch());
   bus.addEventListener('refs', () => touch());
   bus.addEventListener('closed', ({ detail: { doc } }) => { if (doc.kept && doc.kept.state === doc.state && doc.uid && doc.state !== doc.savedState) toast(`「${doc.name}」の編集は「最近の作業」に残っています`, 'info', 4500); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); else listRecent(); });
+  window.addEventListener('focus', () => listRecent());          // 別のタブが閉じていれば、その作業を開けるようにする
   window.addEventListener('pagehide', () => flush());
   function start() {
     syncConf();

@@ -95,7 +95,7 @@
   function units(doc) {
     const n = countOf(doc), c = doc.unitCache;
     if (c && c.n === n && c.sections === doc.sections && c.marks === doc.marks && c.name === doc.name) return c.units;
-    const list = doc.sections && doc.sections.length ? doc.sections : [{ start: 0, name: '', key: null }], many = list.length > 1;
+    const own = (doc.sections || []).filter((s) => !n || s.start < n), list = own.length ? own : [{ start: 0, name: '', key: null }], many = list.length > 1;
     const out = list.map((s, at) => {
       const end = at + 1 < list.length ? list[at + 1].start : n;
       const pages = Array.from({ length: Math.max(0, end - s.start) }, (_, k) => s.start + k);
@@ -127,10 +127,12 @@
     const id = u.key && idOf(u.key);
     return (id && list.find((v) => v.key && idOf(v.key) === id)) || sameName(list, u) || null;
   }
-  /** 同じ名前の生徒が 2 人以上いるときは、並び順で対応させる */
+  /** 同じ名前の生徒が 2 人以上いるときは、並び順で対応させる。人数が合わなければ決めつけない */
   function sameName(list, u) {
     const hits = list.filter((v) => v.name === u.name);
-    return hits[hits.length > 1 ? Math.max(0, units(u.doc).filter((v) => v.name === u.name).findIndex((v) => v.at === u.at)) : 0] || hits[0];
+    if (hits.length < 2) return hits[0];
+    const peers = (app.docs.includes(u.doc) ? all() : units(u.doc)).filter((v) => v.name === u.name);
+    return peers.length === hits.length ? hits[peers.findIndex((v) => v.doc === u.doc && v.at === u.at)] : null;
   }
   function setSections(doc, sections, marks = doc.marks) {
     doc.sections = sections;
@@ -144,7 +146,7 @@
   function detect(doc, { force = false, tick } = {}) {
     if (looking.has(doc)) return looking.get(doc);
     if (!force && (doc.sections || doc.probed)) return Promise.resolve();
-    if (!looking.has(doc)) looking.set(doc, look(doc, force, tick).finally(() => looking.delete(doc)));
+    if (!looking.has(doc)) looking.set(doc, look(doc, force, tick).catch((e) => { doc.probed = !!doc.sections; throw e; }).finally(() => looking.delete(doc)));
     return looking.get(doc);
   }
   async function look(doc, force, tick = () => {}) {
