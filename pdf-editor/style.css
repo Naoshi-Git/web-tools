@@ -79,7 +79,10 @@
 @media (max-width: 760px) {
   .pe-hide-sm { display: none; }
   #pe-open { width: 34px; padding: 0; }
-  .pe-file-badge { max-width: 34vw; }
+  .t3-topbar-right { flex: none; }
+  .t3-topbar-left { flex: 1; min-width: 0; }
+  .t3-breadcrumb:has(+ .pe-file-badge:not([hidden])) { display: none; }
+  .pe-file-badge { min-width: 0; max-width: 100%; }
   .pe-tools { width: 100%; justify-content: flex-start; }
   .pe-zoom { right: 8px; top: 8px; opacity: 0.94; }
 }

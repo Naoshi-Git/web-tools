@@ -456,6 +456,7 @@
 
   function selected() { return app.selPage < 0 ? [] : app.state[app.selPage].filter((o) => app.sel.includes(o.id)); }
 
+  const COARSE = window.matchMedia('(pointer: coarse)');
   /** 選択枠とハンドル。live を渡すとドラッグ中の仮の形で描く */
   function drawOverlay(p, live) {
     p.over.textContent = '';
@@ -497,7 +498,9 @@
       handle('lo', lo[0] * app.scale - out[0], lo[1] * app.scale - out[1], 'is-end');
       handle('hi', hi[0] * app.scale + out[0], hi[1] * app.scale + out[1], 'is-end');
     } else {
-      [['nw', r.x - 5, r.y - 5], ['ne', r.x + r.w + 5, r.y - 5], ['sw', r.x - 5, r.y + r.h + 5], ['se', r.x + r.w + 5, r.y + r.h + 5]].forEach((h) => handle(...h));
+      // 指で触る画面では、小さい部品の中身がつまみで隠れないよう外側へ離す
+      const g = COARSE.matches ? 12 : 5;
+      [['nw', r.x - g, r.y - g], ['ne', r.x + r.w + g, r.y - g], ['sw', r.x - g, r.y + r.h + g], ['se', r.x + r.w + g, r.y + r.h + g]].forEach((h) => handle(...h));
     }
   }
 
