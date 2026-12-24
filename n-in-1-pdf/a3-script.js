@@ -1,5 +1,5 @@
 /**
- * A3 Mix & Auto-Rotate Layout Generator v3.1.0
+ * A3 Mix & Auto-Rotate Layout Generator v3.2.0
  * - Obsidian-inspired 3-level Explorer Tree (PDF > Sheet > Page) via N1ExplorerModel & N1ExplorerUI (a3Mode: true)
  * - Per-page A3 full-sheet toggle (`isA3Full`) with automatic ghost-blank padding & auto-90° rotation
  * - Fixed originalSheetNo tracking, drag auto-collapse, cross-PDF page movement, and 1-col / 2-col preview
@@ -461,7 +461,6 @@
     try {
       const result = await window.N1PdfShared.readPdfEntries(entries, {
         pdfjsLib: window.pdfjsLib,
-        cdnBase: PDFJS_CDN_BASE,
         isCurrent: () => myLoadToken === loadToken,
         onTask: (task) => { activeTask = task; },
         onStage: (entry, index, total) => setLoadingStage(title, `${entry.name} (${index + 1} / ${total} ファイル)`),

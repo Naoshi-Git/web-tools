@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 解析・書き出しモデル v3.1.0 */
+/* PDF 注釈エディター 解析・書き出しモデル v3.2.0 */
 /*
  * ページの content stream を「単独で再現できる描画部品（leaf）」の列へ分解し、
  * 重なりの規則だけでオブジェクトにまとめ、編集後に同じ形で書き戻す。DOM と pdf.js には依存しない。
@@ -23,13 +23,9 @@
   const apply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
   const scaleOf = (m) => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
   const isIdentity = (m) => m.every((v, i) => Math.abs(v - I[i]) < 1e-9);
-  const num = (v) => {
-    if (!Number.isFinite(v)) return '0';
-    const s = v.toFixed(5).replace(/\.?0+$/, '');
-    return s === '-0' ? '0' : s;
-  };
-  // 行列は桁を落とすと背景画像の拡大位置が 1 画素ずれるため、精度を高く保つ
-  const mat = (m) => m.map((v) => { const t = v.toFixed(9).replace(/\.?0+$/, ''); return t === '-0' ? '0' : t; }).join(' ');
+  const num = (v) => (Number.isInteger(v) ? '' + v : Number.isFinite(v) ? '' + (Math.round(v * 1e5) / 1e5 || 0) : '0');
+  // 行列は桁を落とすと背景画像の拡大位置が 1 画素ずれるため、精度を高く保つ。1e-6 未満は指数表記になるので 0 とみなす
+  const mat = (m) => m.map((v) => (Number.isInteger(v) ? v : Math.abs(v) < 1e-6 ? 0 : Math.round(v * 1e9) / 1e9)).join(' ');
 
   /* ---------- bbox: [x0, y0, x1, y1] ---------- */
   const bboxOfPoints = (pts) => {
@@ -602,7 +598,7 @@
       out.push('/' + sink.use('Font', st.font.name, st.font.raw) + ' ' + num(st.fs) + ' Tf', mat(leaf.tm) + ' Tm', serTok(leaf.show) + ' TJ', 'ET');
     } else if (leaf.kind === 'ntext') {
       const f = fontRefs[leaf.font];
-      out.push('BT', '/' + sink.use('Font', 'F', f.ref) + ' ' + num(leaf.size) + ' Tf', mat(leaf.tm) + ' Tm', f.encode(leaf.text) + ' Tj', 'ET');
+      out.push('BT', st.Tr ? st.Tr + ' Tr' : '', '/' + sink.use('Font', 'F', f.ref) + ' ' + num(leaf.size) + ' Tf', mat(leaf.tm) + ' Tm', f.encode(leaf.text) + ' Tj', 'ET');
     } else if (leaf.kind === 'image' || leaf.kind === 'form') out.push('/' + sink.use('XObject', leaf.name, leaf.raw) + ' Do');
     else if (leaf.kind === 'shade') out.push('/' + sink.use('Shading', leaf.name, leaf.raw) + ' sh');
     else if (leaf.kind === 'inline') out.push('BI' + leaf.data + '\nEI');
@@ -621,13 +617,17 @@
 
   const SKIP_ANNOTS = ['Link', 'Popup', 'Widget'];
 
-  function parsePage(pdfDoc, index, { editBody = false, forceLock = false } = {}) {
+  /** lock: 0=すべて編集可 / 1=本文は固定し注釈だけ編集 / 2=ページ全体を背景にする（文字を読み取れないページの逃げ道） */
+  function parsePage(pdfDoc, index, { lock = 0 } = {}) {
     const ctx = pdfDoc.context;
     const page = pdfDoc.getPage(index);
     const node = page.node;
     const crop = page.getCropBox();
     const box = [crop.x, crop.y, crop.x + crop.width, crop.y + crop.height];
-    const info = { index, box, leaves: [], annots: [], error: null, forceLock, track: { open: 0, under: 0 } };
+    const media = page.getMediaBox();
+    const view = intersectBox(box, [media.x, media.y, media.x + media.width, media.y + media.height]) || box;
+    const rotate = ((Math.round(page.getRotation().angle / 90) * 90) % 360 + 360) % 360;
+    const info = { index, box, view, rotate, leaves: [], annots: [], error: null, lock, track: { open: 0, under: 0 } };
     try {
       interpret(ctx, pageContentText(ctx, node), node.Resources(), INITIAL, info.leaves, 0, info.track);
     } catch (e) {
@@ -636,7 +636,7 @@
     }
 
     // 注釈（iPhone のマークアップや Acrobat の注釈）は見た目のストリームを展開し、1注釈を1オブジェクトにする
-    const annots = forceLock ? null : deref(ctx, node.get(nm('Annots')));
+    const annots = lock > 1 ? null : deref(ctx, node.get(nm('Annots')));
     const list = annots instanceof L().PDFArray ? annots.asArray() : [];
     list.forEach((raw, k) => {
       const d = deref(ctx, raw);
@@ -666,22 +666,21 @@
       } catch (_) { /* 解釈できない注釈は元のまま残す */ }
     });
 
-    lockBackground(info, editBody);
+    lockBackground(info);
     return info;
   }
 
   /** 背景（スキャン画像や本文）を決めて locked を付ける */
-  function lockBackground(info, editBody) {
+  function lockBackground(info) {
     const pageArea = area(info.box) || 1;
     const big = info.leaves.filter((l) => l.kind === 'image' && area(rawBox(l) || [0, 0, 0, 0]) >= pageArea * 0.05);
     const covered = big.reduce((s, l) => s + area(rawBox(l)), 0) / pageArea;
     const scan = covered >= 0.55;
     const lastScan = scan ? big[big.length - 1].order : -1;
     info.scan = scan;
-    info.bodyLocked = !scan && info.annots.length > 0 && !editBody;
     for (const l of info.leaves) {
       const b = l.kind === 'path' || l.kind === 'image' ? rawBox(l) : null;
-      l.locked = info.bodyLocked || info.forceLock || l.order <= lastScan || l.fixed || (l.kind === 'text' && l.st.Tr === 3) ||
+      l.locked = info.lock > 0 || l.order <= lastScan || l.fixed || (l.kind === 'text' && l.st.Tr === 3) ||
         (!!b && l.kind === 'path' && l.fill && area(b) >= pageArea * 0.85) || (l.kind === 'path' && !b) ||
         (l.kind === 'form' && !!l.box && area(l.box) >= pageArea * 0.85);
     }
@@ -705,6 +704,38 @@
     return l.fill || Math.hypot(p[0] - q[0], p[1] - q[1]) < 1;
   }
 
+  /** 近い値どうしか（比で判定） */
+  const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(a), Math.abs(b), 0.01);
+  /** 等間隔に並ぶ短い線や点を、1 本の点線・破線とみなす。idx の部分集合の並びを返す */
+  function dashRuns(idx, box, colorOf) {
+    const runs = [];
+    for (const axis of [0, 1]) {
+      const buckets = new Map();
+      for (const k of idx) {
+        const b = box[k], len = b[axis + 2] - b[axis], th = b[3 - axis] - b[1 - axis];
+        if (len > 14 || th > 4 || len < 0.2 || th > len * 1.6) continue;
+        const key = colorOf(k) + '|' + Math.round((b[1 - axis] + b[3 - axis]) * 1.5);
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(k);
+      }
+      for (const list of buckets.values()) {
+        if (list.length < 3) continue;
+        list.sort((p, q) => box[p][axis] - box[q][axis]);
+        let run = [list[0]];
+        const flush = () => { if (run.length >= 3) runs.push({ axis, run }); };
+        for (let n = 1; n < list.length; n++) {
+          const a = box[list[n - 1]], b = box[list[n]];
+          const la = a[axis + 2] - a[axis], lb = b[axis + 2] - b[axis], gap = b[axis] - a[axis + 2];
+          const prev = run.length > 1 ? a[axis] - box[run[run.length - 2]][axis] : null;
+          const ok = gap > 0.15 && gap < Math.max(5, 3 * la) && lb <= la * 1.4 + 0.3 && (prev === null || near(b[axis] - a[axis], prev, 0.25));
+          if (ok) run.push(list[n]); else { flush(); run = [list[n]]; }
+        }
+        flush();
+      }
+    }
+    return runs;
+  }
+
   function groupLeaves(leaves, pageBox) {
     const n = leaves.length;
     const parent = Array.from({ length: n }, (_, k) => k);
@@ -714,14 +745,26 @@
     const em = leaves.map((l) => l.em || 0);
     const pageArea = area(pageBox);
     const pathIdx = [], textIdx = [];
-    leaves.forEach((l, k) => (l.kind === 'path' ? pathIdx : l.kind === 'text' ? textIdx : []).push(k));
+    leaves.forEach((l, k) => (l.kind === 'path' ? pathIdx : l.kind === 'text' || l.kind === 'ntext' ? textIdx : []).push(k));
+    const col = leaves.map((l) => (l.kind === 'path' ? mainColor(l) : null));
+    const wide = (k) => box[k][2] - box[k][0], high = (k) => box[k][3] - box[k][1];
+
+    // 0. 短い線の並びでできた点線・破線、すぐ上下に重なる二重線
+    for (const { run } of dashRuns(pathIdx, box, (k) => col[k])) run.forEach((k) => join(k, run[0]));
+    const rules = pathIdx.filter((k) => thinH(box[k]) && high(k) < 3 && wide(k) > 8);
+    for (let p = 0; p < rules.length; p++) {
+      for (let q = p + 1; q < rules.length && q <= p + 14; q++) {
+        const a = rules[p], b = rules[q], dy = Math.abs(box[a][1] + box[a][3] - box[b][1] - box[b][3]) / 2;
+        if (col[a] === col[b] && dy < 4 && Math.abs(box[a][0] - box[b][0]) < 1.5 && Math.abs(box[a][2] - box[b][2]) < 1.5) join(a, b);
+      }
+    }
 
     // 1. 同じ色で重なる図形（○のにじみと芯、×の2本、波線の重ね塗り）と、角でつながる枠線
     for (let p = 0; p < pathIdx.length; p++) {
       const a = pathIdx[p], A = box[a];
       for (let q = p + 1; q < pathIdx.length && q <= p + 14; q++) {
         const b = pathIdx[q], B = box[b];
-        if (mainColor(leaves[a]) !== mainColor(leaves[b])) continue;
+        if (col[a] !== col[b]) continue;
         const ta = thinH(A) || thinV(A), tb = thinH(B) || thinV(B);
         const pad = (r) => [r[0] - 0.4, r[1] - 0.4, r[2] + 0.4, r[3] + 0.4];
         const it = intersectBox(pad(A), pad(B));
@@ -732,16 +775,30 @@
           if (corner) join(a, b);
           continue;
         }
-        if (ta !== tb && Math.max(area(A), area(B)) > 40) {
-          // 大きな記号に下線が重なっただけの場合はまとめない
-          continue;
-        }
+        // 大きな記号に下線が重なっただけの場合はまとめない
+        if (ta !== tb && Math.max(area(A), area(B)) > 40) continue;
         if (area(it) >= 0.6 * Math.min(area(pad(A)), area(pad(B)))) join(a, b);
       }
     }
 
-    // 2. 文字: 同じ行の続き、同じ段落の次の行
+    // 文字を 1 行ぶんだけ囲む枠・塗り（バッジ、囲み）。文字どうしのつなぎ方の判断に使う
     const horiz = textIdx.filter((k) => leaves[k].horizontal);
+    const holders = pathIdx.filter((k) => isContainer(leaves[k], box[k]) && area(box[k]) < pageArea * 0.25);
+    const fits = (A, k) => contains(A, box[k], Math.max(0.8, em[k] * 0.3));
+    const holder = new Map();
+    for (const k of horiz) {
+      let best = null;
+      for (const c of holders) if (high(c) < em[k] * 2.6 && fits(box[c], k) && (best === null || area(box[c]) < area(box[best]))) best = c;
+      if (best !== null) holder.set(k, best);
+    }
+    const isRound = (c) => { const r = wide(c) / (high(c) || 1); return r > 0.7 && r < 1.4; };
+    const startsItem = (k) => {
+      const c = holder.get(k);
+      const u = ((leaves[k].chars || [])[0] || {}).u || '';
+      return (c !== undefined && (isRound(c) || (leaves[c].fill && mainColor(leaves[c]) !== WHITE))) || /^[\u2460-\u24ff\u2776-\u277f\u3251-\u325f\u32d0-\u32fe・•■□◆◇●○※]/.test(u);
+    };
+
+    // 2. 文字: 同じ行の続き
     for (let p = 0; p < horiz.length; p++) {
       const a = horiz[p], A = box[a], la = leaves[a];
       for (let q = p + 1; q < horiz.length && q <= p + 60; q++) {
@@ -749,11 +806,40 @@
         const e = Math.min(em[a], em[b]), ratio = Math.max(em[a], em[b]) / (e || 1);
         const dy = Math.abs(la.base - lb.base);
         const gap = Math.max(A[0], B[0]) - Math.min(A[2], B[2]);
-        if (dy < 0.3 * e && gap < 0.9 * e && gap > -0.6 * e && ratio < 1.8) { join(a, b); continue; }
-        const overlap = Math.min(A[2], B[2]) - Math.max(A[0], B[0]);
-        if (ratio < 1.15 && dy > 0.9 * e && dy < 1.62 * e && overlap > 0.4 * Math.min(A[2] - A[0], B[2] - B[0]) && la.st.fill.css === lb.st.fill.css) join(a, b);
+        const ha = holder.get(a), hb = holder.get(b);
+        // 囲みの内と外の間には余白が入るので、その分だけ離れていても続きとみなす。囲みどうしは別の部品のまま
+        const reach = ha === hb ? 0.9 : ha === undefined || hb === undefined ? 1.7 : (isRound(ha) || isRound(hb)) ? 1.1 : -1;
+        if (dy < 0.3 * e && gap < reach * e && gap > -0.6 * e && ratio < 1.8) join(a, b);
       }
     }
+    // 行の単位で見て、折り返しの続きをつなぐ
+    const rows = new Map();
+    for (const k of horiz) {
+      const id = find(k) + '|' + Math.round(leaves[k].base / (em[k] * 0.5 || 1));
+      let r = [...rows.values()].find((x) => x.root === find(k) && Math.abs(x.base - leaves[k].base) < 0.35 * em[k]);
+      if (!r) rows.set(id + '|' + k, r = { root: find(k), base: leaves[k].base, em: em[k], x0: Infinity, x1: -Infinity, first: k, last: k, css: leaves[k].st.fill.css });
+      const c = holder.get(k), l = Math.min(box[k][0], c === undefined ? Infinity : box[c][0]), rt = Math.max(box[k][2], c === undefined ? -Infinity : box[c][2]);
+      if (l < r.x0) { r.x0 = l; r.first = k; }
+      if (rt > r.x1) { r.x1 = rt; r.last = k; }
+      if (em[k] > r.em * 1.05) { r.em = em[k]; r.base = leaves[k].base; }
+      if (c === undefined) r.css = leaves[k].st.fill.css;
+    }
+    const lines = [...rows.values()].sort((a, b) => b.base - a.base);
+    const ended = (u) => /[。．.!?！？」）)\]】]\s*$/.test((leaves[u.last].chars || []).map((c) => c.u).join('')) || holder.has(u.last);
+    lines.forEach((u, i) => {
+      const e = u.em;
+      const right = lines.reduce((m, r) => (Math.abs(r.x0 - u.x0) < 2.2 * e && Math.abs(r.base - u.base) < 24 * e ? Math.max(m, r.x1) : m), u.x1);
+      for (let q = i + 1; q < lines.length; q++) {
+        const d = lines[q], dy = u.base - d.base;
+        if (dy > 2.4 * e) break;
+        if (dy < 0.9 * e || Math.max(e, d.em) / Math.min(e, d.em) > 1.15 || u.css !== d.css) continue;
+        const overlap = Math.min(u.x1, d.x1) - Math.max(u.x0, d.x0);
+        if (overlap <= 0.4 * Math.min(u.x1 - u.x0, d.x1 - d.x0) || startsItem(d.first)) continue;
+        // 右端まで埋まった行の次の行は、行間が広くても同じ段落
+        const wrapped = u.x1 - u.x0 > 14 * e && u.x1 > right - 3 * e && Math.abs(d.x0 - u.x0) < 2.2 * e && (!holder.has(d.first) || !ended(u));
+        if (dy < 1.62 * e || wrapped) { join(u.first, d.first); break; }
+      }
+    });
 
     // 3. 文字に密着した下線・取り消し線
     for (const a of pathIdx) {
@@ -782,18 +868,35 @@
     for (const [a, A] of frames) {
       if (area(A) > pageArea * 0.25) continue;
       for (let b = 0; b < n; b++) {
-        if (b === a || !contains(A, box[b], leaves[b].kind === 'text' ? Math.max(1, em[b] * 0.45) : 0.8)) continue;
-        if (leaves[b].kind === 'text' || leaves[b].kind === 'path') join(b, a);
+        if (b === a) continue;
+        const text = leaves[b].kind === 'text' || leaves[b].kind === 'ntext';
+        if (text ? fits(A, b) : leaves[b].kind === 'path' && contains(A, box[b], 0.8)) join(b, a);
       }
     }
 
+    // 5. 答案に引いた線と、その端に付いた ㋐ などの小さなバッジ
     const groups = new Map();
     for (let k = 0; k < n; k++) {
       const r = find(k);
       if (!groups.has(r)) groups.set(r, []);
-      groups.get(r).push(leaves[k]);
+      groups.get(r).push(k);
     }
-    return [...groups.values()];
+    const all = [...groups.values()].map((g) => ({ g, b: g.reduce((u, k) => unionBox(u, box[k]), null) }));
+    const strokes = all.filter((x) => x.g.every((k) => leaves[k].kind === 'path') && thinH(x.b) && x.b[2] - x.b[0] > 12);
+    const badges = all.filter((x) => { const w = x.b[2] - x.b[0], h = x.b[3] - x.b[1]; return w < 18 && h < 18 && x.g.length >= 2 && x.g.some((k) => holders.includes(k) && isRound(k)); });
+    for (const d of badges) {
+      const cx = (d.b[0] + d.b[2]) / 2, cy = (d.b[1] + d.b[3]) / 2, r = (d.b[2] - d.b[0]) / 2;
+      const hit = strokes.find((x) => Math.abs((x.b[1] + x.b[3]) / 2 - cy) < r * 1.1 && Math.min(Math.abs(x.b[0] - cx), Math.abs(x.b[2] - cx)) < r * 1.9 && x.b[2] - x.b[0] > r * 2);
+      if (hit) join(d.g[0], hit.g[0]);
+    }
+
+    const out = new Map();
+    for (let k = 0; k < n; k++) {
+      const r = find(k);
+      if (!out.has(r)) out.set(r, []);
+      out.get(r).push(leaves[k]);
+    }
+    return [...out.values()];
   }
 
   let objSeq = 0;
@@ -830,20 +933,49 @@
     return { ...leaf, st, m: I, segs: mapSegs(leaf.segs, (x, y) => apply(full, x, y)), _raw: undefined, shape: undefined };
   }
 
+  /**
+   * 長さだけ変えられる線か。{ axis: 'h' | 'v', main: 線の部品, riders: 端に付いて一緒に動くバッジ, box } を返す。
+   * ㋐ のようなバッジが端に付いた線は、線だけが伸び、バッジは近い側の端について動く。
+   */
+  function lineSpan(obj) {
+    if (obj._span !== undefined) return obj._span;
+    const paths = obj.leaves.filter((l) => l.kind === 'path' && !l.raster);
+    let out = null;
+    if (paths.length) {
+      const whole = objBox(obj);
+      const w = whole[2] - whole[0], h = whole[3] - whole[1];
+      if (paths.length === obj.leaves.length && (w > 5 * h || h > 5 * w)) out = { axis: w > h ? 'h' : 'v', main: obj.leaves, riders: [], box: whole };
+      else {
+        const main = paths.filter((l) => { const b = leafBox(l); return b && thinH(b) && b[3] - b[1] < 6; });
+        const box = main.reduce((u, l) => unionBox(u, leafBox(l)), null);
+        const riders = obj.leaves.filter((l) => !main.includes(l));
+        const rb = riders.reduce((u, l) => unionBox(u, leafBox(l)), null);
+        if (box && rb && box[2] - box[0] > 5 * (box[3] - box[1])) {
+          const cy = (box[1] + box[3]) / 2;
+          const ok = riders.every((l) => {
+            const b = leafBox(l);
+            if (!b || (l.chars || []).length > 2) return false;
+            const bw = b[2] - b[0], bh = b[3] - b[1], cx = (b[0] + b[2]) / 2;
+            return bw < 20 && bh < 20 && b[1] - 2 < cy && b[3] + 2 > cy && Math.min(Math.abs(cx - box[0]), Math.abs(cx - box[2])) < 16;
+          });
+          if (ok) out = { axis: 'h', main, riders, box };
+        }
+      }
+    }
+    // 部品は書き換えずに作り直すので、一度調べた結果は使い回せる
+    Object.defineProperty(obj, '_span', { value: out, enumerable: false });
+    return out;
+  }
   /** 'h' | 'v' | 'seg' | null: 長さだけ変えられる線か */
   function lineKind(obj) {
-    if (!obj.leaves.length || !obj.leaves.every((l) => l.kind === 'path' && !l.raster)) return null;
     if (obj.leaves.length === 1) {
       const l = obj.leaves[0];
+      if (l.kind !== 'path' || l.raster) return null;
       if (l.shape && (l.shape.type === 'line' || l.shape.type === 'arrow')) return 'seg';
       if (l.stroke && !l.fill && l.segs.length === 2 && l.segs[1][0] === 'L') return 'seg';
     }
-    const b = objBox(obj);
-    if (!b) return null;
-    const w = b[2] - b[0], h = b[3] - b[1];
-    if (w > 5 * h) return 'h';
-    if (h > 5 * w) return 'v';
-    return null;
+    const s = lineSpan(obj);
+    return s ? s.axis : null;
   }
 
   function segEnds(obj) {
@@ -920,22 +1052,60 @@
     return seg;
   }
 
+  /** 1 つのパスに短い線がいくつも入っているとき、線ごとの部品に分ける */
+  function splitSubs(leaf) {
+    if (leaf.shape || leaf.st.d || leaf.segs.length > 4000) return null;
+    const subs = [];
+    for (const s of leaf.segs) { if (s[0] === 'M') subs.push([]); if (!subs.length) return null; subs[subs.length - 1].push(s); }
+    return subs.length < 3 ? null : subs.map((segs) => ({ ...leaf, segs, _raw: undefined }));
+  }
+  /** 等間隔に並ぶ短い線でできた点線は、間隔を保ったまま数を増減する */
+  function stretchDashes(leaves, axis, A0, A1) {
+    if (leaves.length === 1) {
+      const subs = splitSubs(leaves[0]), made = subs && stretchDashes(subs, axis, A0, A1);
+      if (!made) return null;
+      const back = inv(leaves[0].m), ctm = leaves[0].st.ctm, home = inv(ctm);
+      return [{ ...leaves[0], st: { ...leaves[0].st, clips: [] }, _raw: undefined, segs: made.flatMap((l) => mapSegs(l.segs, (x, y) => apply(home, ...apply(back, ...apply(mul(ctm, l.m), x, y))))) }];
+    }
+    if (leaves.length < 3) return null;
+    const i = axis === 'h' ? 0 : 1;
+    const box = leaves.map((l) => leafBox(l));
+    const runs = dashRuns(leaves.map((_, k) => k), box, () => '');
+    const run = runs.find((r) => r.axis === i && r.run.length === leaves.length);
+    if (!run) return null;
+    const first = box[run.run[0]], last = box[run.run[run.run.length - 1]];
+    const pitch = (last[i] - first[i]) / (run.run.length - 1), len = first[i + 2] - first[i];
+    const count = Math.max(2, Math.round((A1 - A0 - len) / pitch) + 1);
+    return Array.from({ length: count }, (_, k) => {
+      const src = leaves[run.run[Math.min(k, run.run.length - 1)]], b = leafBox(src);
+      const d = A0 + k * pitch - b[i];
+      const l = { ...src, m: mul(src.m, axis === 'h' ? [1, 0, 0, 1, d, 0] : [1, 0, 0, 1, 0, d]) };
+      return k < run.run.length ? l : { ...l, id: ++leafSeq, isNew: true, annot: undefined };
+    });
+  }
+
   /** 線状オブジェクトの範囲を [a0,a1] から [A0,A1] へ。太さは変えない */
   function stretchLine(obj, axis, A0, A1) {
-    const b = objBox(obj);
+    const span = lineSpan(obj) || { main: obj.leaves, riders: [], box: objBox(obj) };
     const i = axis === 'h' ? 0 : 1;
-    const a0 = b[i], a1 = b[i + 2];
+    const a0 = span.box[i], a1 = span.box[i + 2];
     const f = (p) => A0 + (p - a0) * (A1 - A0) / ((a1 - a0) || 1);
     const map = axis === 'h' ? (x, y) => [f(x), y] : (x, y) => [x, f(y)];
-    return {
-      ...obj, _box: undefined,
-      leaves: obj.leaves.map((l) => {
-        const baked = bakePath(l);
-        const ribbon = axis === 'h' ? stretchRibbon(baked, a0, a1, A0, A1) : null;
-        if (ribbon) return { ...baked, segs: ribbon, st: { ...baked.st, clips: [] } };
-        return { ...baked, segs: mapSegs(baked.segs, map), st: { ...baked.st, clips: baked.st.clips.map((c) => ({ ...c, segs: mapSegs(c.segs, map) })) } };
-      })
-    };
+    const dashes = stretchDashes(span.main, axis, A0, A1);
+    const main = dashes || span.main.map((l) => {
+      if (l.shape && l.shape.type === 'line') return shapeLeaf({ ...l.shape, pts: l.shape.pts.map(([x, y]) => map(x, y)) }, l);
+      const baked = bakePath(l);
+      const ribbon = axis === 'h' ? stretchRibbon(baked, a0, a1, A0, A1) : null;
+      if (ribbon) return { ...baked, segs: ribbon, st: { ...baked.st, clips: [] } };
+      return { ...baked, segs: mapSegs(baked.segs, map), st: { ...baked.st, clips: baked.st.clips.map((c) => ({ ...c, segs: mapSegs(c.segs, map) })) } };
+    });
+    const riders = span.riders.map((l) => {
+      const b = leafBox(l), c = (b[i] + b[i + 2]) / 2;
+      const d = Math.abs(c - a0) <= Math.abs(c - a1) ? A0 - a0 : A1 - a1;
+      return { ...l, m: mul(l.m, axis === 'h' ? [1, 0, 0, 1, d, 0] : [1, 0, 0, 1, 0, d]) };
+    });
+    const leaves = span.riders.length ? main.concat(riders).sort((p, q) => p.order - q.order) : main;
+    return { ...obj, _box: undefined, leaves };
   }
 
   /* ---------- 新規図形 ---------- */
@@ -948,19 +1118,51 @@
     return [['M', cx + rx, cy], ['C', cx + rx, cy + k * ry, cx + k * rx, cy + ry, cx, cy + ry], ['C', cx - k * rx, cy + ry, cx - rx, cy + k * ry, cx - rx, cy],
       ['C', cx - rx, cy - k * ry, cx - k * rx, cy - ry, cx, cy - ry], ['C', cx + k * rx, cy - ry, cx + rx, cy - k * ry, cx + rx, cy], ['Z']];
   }
-  /** shape: {type, pts:[[x,y],...], css, lw} */
+  /** 線種。値は線幅に対する [線, 空き, …] */
+  const DASHES = { solid: null, dashed: [4.2, 2.8], dotted: [0.01, 2.3], dashdot: [5, 2.4, 0.01, 2.4] };
+  function dashState(st, dash) {
+    const a = DASHES[dash];
+    if (!a) return { ...st, d: null };
+    const w = Math.max(st.lw, 0.6);
+    return { ...st, d: { arr: a.map((x) => x * w), ph: 0 }, J: dash === 'dashed' ? 0 : 1 };
+  }
+  function wavySegs(p, q, lw) {
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 0.01, ux = (q[0] - p[0]) / len, uy = (q[1] - p[1]) / len;
+    const amp = Math.max(1.1, lw * 1.05), n = Math.max(2, Math.round(len / (amp * 2.6))), h = len / n;
+    const at = (t, v) => [p[0] + ux * t - uy * v, p[1] + uy * t + ux * v];
+    const segs = [['M', ...p]];
+    for (let k = 0; k < n; k++) {
+      const v = (k % 2 ? -1 : 1) * amp * 1.36;
+      segs.push(['C', ...at((k + 0.36) * h, v), ...at((k + 0.64) * h, v), ...at((k + 1) * h, 0)]);
+    }
+    return segs;
+  }
+  /** shape: {type, pts:[[x,y],...], css, lw, dash} */
   function shapeLeaf(shape, prev) {
-    const { type, pts, css, lw } = shape;
+    const { type, pts, css, lw, dash } = shape;
     const [p, q] = [pts[0], pts[pts.length - 1]];
     let segs, st = plainState(css, lw);
-    if (type === 'line') segs = [['M', ...p], ['L', ...q]];
+    if (type === 'line' && dash === 'wavy') segs = wavySegs(p, q, lw);
+    else if (type === 'line' && dash === 'double') {
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, o = Math.max(0.9, lw * 1.1), nx = -(q[1] - p[1]) / len * o, ny = (q[0] - p[0]) / len * o;
+      segs = [['M', p[0] + nx, p[1] + ny], ['L', q[0] + nx, q[1] + ny], ['M', p[0] - nx, p[1] - ny], ['L', q[0] - nx, q[1] - ny]];
+      st = { ...st, lw: lw * 0.75 };
+    } else if (type === 'line') segs = [['M', ...p], ['L', ...q]];
     else if (type === 'arrow') {
       const a = Math.atan2(q[1] - p[1], q[0] - p[0]), h = Math.max(6, lw * 5);
       segs = [['M', ...p], ['L', ...q], ['M', q[0] - h * Math.cos(a - 0.45), q[1] - h * Math.sin(a - 0.45)], ['L', ...q], ['L', q[0] - h * Math.cos(a + 0.45), q[1] - h * Math.sin(a + 0.45)]];
     } else if (type === 'rect') segs = [['M', ...p], ['L', q[0], p[1]], ['L', ...q], ['L', p[0], q[1]], ['Z']];
     else if (type === 'ellipse') segs = ellipseSegs(p[0], p[1], q[0], q[1]);
     else if (type === 'cross') segs = [['M', ...p], ['L', ...q], ['M', q[0], p[1]], ['L', p[0], q[1]]];
-    else { // pen / marker: 中点を通る滑らかな曲線
+    else if (type === 'triangle' || type === 'check') {
+      // 上下左右は画面で見たまま。up はページ座標で上を指す単位ベクトル
+      const up = shape.up || [0, 1], across = [up[1], -up[0]];
+      const uv = [p, q].map(([x, y]) => [x * across[0] + y * across[1], x * up[0] + y * up[1]]);
+      const [l, rt, b, t] = [Math.min(uv[0][0], uv[1][0]), Math.max(uv[0][0], uv[1][0]), Math.min(uv[0][1], uv[1][1]), Math.max(uv[0][1], uv[1][1])];
+      const at = (u, v) => [u * across[0] + v * up[0], u * across[1] + v * up[1]];
+      segs = type === 'triangle' ? [['M', ...at((l + rt) / 2, t)], ['L', ...at(l, b)], ['L', ...at(rt, b)], ['Z']]
+        : [['M', ...at(l, b + (t - b) * 0.45)], ['L', ...at(l + (rt - l) * 0.36, b)], ['L', ...at(rt, t)]];
+    } else { // pen / marker: 中点を通る滑らかな曲線
       segs = [['M', ...pts[0]]];
       if (pts.length < 3) segs.push(['L', q[0] + (pts.length < 2 ? 0.01 : 0), q[1]]);
       else {
@@ -972,9 +1174,71 @@
         }
         segs.push(['L', ...q]);
       }
-      if (type === 'marker') st = plainState(css, lw, { sa: 0.35, bm: 'Multiply', gs: [{ name: 'marker', marker: true }] });
+      if (type === 'marker') st = plainState(css, lw, { sa: 0.35, bm: 'Multiply', gs: [{ name: 'gs', make: { CA: 0.35, BM: 'Multiply' } }] });
     }
+    if (dash && DASHES[dash] && type !== 'marker') st = dashState(st, dash);
     return { id: prev ? prev.id : ++leafSeq, kind: 'path', st, m: I, order: prev ? prev.order : 1e9 + leafSeq, segs, fill: false, stroke: true, rule: 'nonzero', shape, isNew: true };
+  }
+
+  /** 線種を変えられる部品か。'line'（波線・二重線も選べる）| 'path' | null */
+  function canDash(obj) {
+    if (obj.leaves.length === 1 && obj.leaves[0].shape) { const t = obj.leaves[0].shape.type; return t === 'line' ? 'line' : t === 'marker' ? null : 'path'; }
+    if (lineKind(obj)) return 'line';
+    return obj.leaves.every((l) => l.kind === 'path' && l.stroke && !l.fill && !l.raster) ? 'path' : null;
+  }
+  function dashOf(obj) {
+    const span = lineSpan(obj);
+    const main = span ? span.main : obj.leaves;
+    const l = main[0];
+    if (l.shape) return l.shape.dash || 'solid';
+    const straight = (x) => x.segs.length <= 6;
+    if (main.length !== 2 && span && stretchDashes(main, span.axis, ...(span.axis === 'h' ? [span.box[0], span.box[2]] : [span.box[1], span.box[3]]))) return 'dashed';
+    const rails = main.length === 1 && l.segs.map((s) => s[0]).join('') === 'MLML';
+    if (span && ((main.length === 2 && main.every(straight)) || rails)) return 'double';
+    if (l.stroke && l.st.d) return l.st.d.arr[0] < l.st.lw * 1.2 ? 'dotted' : l.st.d.arr.length > 2 ? 'dashdot' : 'dashed';
+    return l.segs.length > 10 && (l.fill || (span && l.segs.some((s) => s[0] === 'C'))) ? 'wavy' : 'solid';
+  }
+  function setDashObj(obj, dash) {
+    const kind = canDash(obj);
+    if (!kind || (kind === 'path' && !(dash in DASHES))) return obj;
+    if (kind === 'path') {
+      return { ...obj, _box: undefined, leaves: obj.leaves.map((l) => (l.shape ? shapeLeaf({ ...l.shape, dash }, l) : { ...l, st: dashState(l.st, dash) })) };
+    }
+    if (obj.leaves.length === 1 && lineKind(obj) === 'seg') {
+      const l = obj.leaves[0];
+      if (l.shape) return { ...obj, _box: undefined, leaves: [shapeLeaf({ ...l.shape, dash }, l)] };
+      const css = l.recolor || l.st.stroke.css || '#d32f2f';
+      return { ...obj, _box: undefined, leaves: [shapeLeaf({ type: 'line', pts: segEnds(obj), css, lw: l.st.lw * scaleOf(l.st.ctm), dash }, l)] };
+    }
+    const span = lineSpan(obj), b = span.box, l = span.main[0], h = span.axis === 'h';
+    const t = l.shape ? l.shape.lw : l.stroke ? l.st.lw * scaleOf(l.st.ctm) : Math.min(1.6, (h ? b[3] - b[1] : b[2] - b[0]));
+    const mid = h ? (b[1] + b[3]) / 2 : (b[0] + b[2]) / 2;
+    const line = shapeLeaf({ type: 'line', pts: h ? [[b[0], mid], [b[2], mid]] : [[mid, b[1]], [mid, b[3]]], css: l.recolor || mainColor(l) || '#d32f2f', lw: Math.max(0.5, t), dash }, l);
+    line.annot = undefined;
+    return { ...obj, _box: undefined, leaves: [line].concat(span.riders) };
+  }
+
+  /** 画像（スタンプなど）を置く。box はページ座標 */
+  function imageLeaf(img, box, m = I) {
+    const ctm = [box[2] - box[0], 0, 0, box[3] - box[1], box[0], box[1]];
+    return { id: ++leafSeq, kind: 'image', raster: true, img, url: img.url, imgBox: box, st: { ...INITIAL, ctm, cms: [ctm] }, m, order: 1e9 + leafSeq, isNew: true };
+  }
+  /** 組み直した文字の描画状態。色・透明度だけを元の文字から受け継ぎ、座標は持たない */
+  function textState(src, fs) {
+    const { fill, stroke, fa, sa, bm, gs, oc, Tr, lw } = src;
+    return { ...INITIAL, fill, stroke, fa, sa, bm, gs, oc, Tr: Tr < 3 ? Tr : 0, lw, font: src.font, fs };
+  }
+  /** 重なり順。front なら最前面、そうでなければ背景のすぐ上へ */
+  function reorder(objs, ids, front) {
+    const move = objs.filter((o) => ids.includes(o.id)), rest = objs.filter((o) => !ids.includes(o.id));
+    if (!move.length || !rest.length) return objs;
+    const orders = rest.flatMap((o) => o.leaves.map((l) => l.order));
+    const n = move.reduce((s, o) => s + o.leaves.length, 0);
+    let at = front ? Math.max(...orders) + 1 : Math.min(...orders) - 0.5;
+    const step = front ? 1 : 0.5 / (n + 1);
+    if (!front) at += step;
+    const next = move.map((o) => ({ ...o, leaves: o.leaves.map((l) => ({ ...l, order: (at += step) - step })) }));
+    return front ? rest.concat(next) : next.concat(rest);
   }
 
   /** 複製した部品。同じ描画元を参照しつつ別の部品として末尾に置く */
@@ -999,7 +1263,7 @@
     for (const w of leaves) {
       const l = now.get(w.id);
       if (!l) { if (leafBox(w)) return null; continue; }
-      if (l.st !== w.st || l.segs !== w.segs || l.show !== w.show || l.recolor || l.kind !== w.kind) return null;
+      if (l.st !== w.st || l.segs !== w.segs || l.show !== w.show || l.recolor || l.kind !== w.kind || l.order !== w.order) return null;
       if (l.m[0] !== 1 || l.m[1] !== 0 || l.m[2] !== 0 || l.m[3] !== 1) return null;
       if (t && Math.hypot(l.m[4] - t[0], l.m[5] - t[1]) > 1e-6) return null;
       t = t || [l.m[4], l.m[5]];
@@ -1048,25 +1312,45 @@
       const f = await doc.embedFont(fonts[key], { subset: true, features: { liga: false, calt: false, kern: false, clig: false } });
       fontRefs[key] = { ref: f.ref, encode: (t) => f.encodeText(t).toString() };
     }
-    let marker = null;
-    const fixMarker = (leaf) => {
-      if (!leaf.st.gs.some((g) => g.marker)) return leaf;
-      if (!marker) marker = ctx.register(ctx.obj({ Type: 'ExtGState', CA: 0.35, BM: 'Multiply' }));
-      return { ...leaf, st: { ...leaf.st, gs: [{ name: 'marker', raw: marker }] } };
+    // 追加した部品が使う透明度と画像を、保存先の PDF に登録する
+    const made = new Map();
+    const settle = async (leaf) => {
+      let out = leaf;
+      if (leaf.st.gs.some((g) => g.make)) {
+        out = { ...out, st: { ...leaf.st, gs: leaf.st.gs.map((g) => {
+          if (!g.make) return g;
+          const key = JSON.stringify(g.make);
+          if (!made.has(key)) made.set(key, ctx.register(ctx.obj({ Type: 'ExtGState', ...g.make })));
+          return { name: 'gs', raw: made.get(key) };
+        }) } };
+      }
+      if (leaf.img) {
+        if (!made.has(leaf.img)) made.set(leaf.img, (await (leaf.img.type === 'image/jpeg' ? doc.embedJpg(leaf.img.bytes) : doc.embedPng(leaf.img.bytes))).ref);
+        out = { ...out, raw: made.get(leaf.img), name: 'Im' };
+      }
+      return out;
     };
 
-    const countRefs = (ref) => {
-      let n = 0;
-      const walk = (v) => {
-        if (v === ref) n++;
-        else if (v instanceof L().PDFArray) v.asArray().forEach(walk);
-        else if (v instanceof L().PDFDict) v.values().forEach(walk);
-        else if (v && v.dict instanceof L().PDFDict) v.dict.values().forEach(walk);
+    // 使われなくなったかもしれない参照。最後にまとめて数え、どこからも使われていないものだけ消す
+    const suspects = [];
+    const dropUnused = (ref) => { if (ref instanceof L().PDFRef) suspects.push(ref); };
+    const sweep = () => {
+      if (!suspects.length) return;
+      const uses = new Map();
+      const walk = (v, d) => {
+        if (v instanceof L().PDFRef) uses.set(v, (uses.get(v) || 0) + d);
+        else if (v instanceof L().PDFArray) v.asArray().forEach((x) => walk(x, d));
+        else if (v instanceof L().PDFDict) v.values().forEach((x) => walk(x, d));
+        else if (v && v.dict instanceof L().PDFDict) v.dict.values().forEach((x) => walk(x, d));
       };
-      for (const [, v] of ctx.enumerateIndirectObjects()) walk(v);
-      return n;
+      for (const [, v] of ctx.enumerateIndirectObjects()) walk(v, 1);
+      for (const ref of suspects) {
+        const v = ctx.lookup(ref);
+        if (!v || uses.get(ref) > 0) continue;
+        walk(v, -1);
+        ctx.delete(ref);
+      }
     };
-    const dropUnused = (ref) => { if (ref instanceof L().PDFRef && !countRefs(ref)) ctx.delete(ref); };
     const refsOf = (node) => {
       const raw = node.get(nm('Contents'));
       const v = deref(ctx, raw);
@@ -1096,17 +1380,21 @@
 
       // 余分な Q があるページは、q で包むと元の座標が変わるので、書き足しだけでも本文ごと書き直す。
       // 解析しきれなかったページは、書き直すと内容が欠けるので元の命令列を残す
-      const canRewrite = !info.error && !info.forceLock;
-      const bodyChanged = [...wasLeaves.values()].some((l) => l.annot === undefined && nowLeaves.get(l.id) !== l) || (extra.length > 0 && info.track.under > 0 && canRewrite);
+      const canRewrite = !info.error && !info.lock;
+      const bodyChanged = [...wasLeaves.values()].some((l) => l.annot === undefined && nowLeaves.get(l.id) !== l) || (canRewrite && extra.some((l) => info.track.under > 0 || (l.annot === undefined && l.order < 1e6)));
 
       const sink = new ResourceSink(ctx, node.Resources());
       const parts = [];
+      let rest = extra;
       if (bodyChanged) {
-        const body = info.leaves.filter((l) => !wasLeaves.has(l.id)).concat([...nowLeaves.values()].filter((l) => l.annot === undefined && wasLeaves.has(l.id)));
+        // 本文の間に入る部品（打ち直した文字、背面へ送った図形）は、元の重なり順の位置に書く
+        const inner = extra.filter((l) => l.annot === undefined && l.order < 1e6);
+        rest = extra.filter((l) => !inner.includes(l));
+        const body = info.leaves.filter((l) => !wasLeaves.has(l.id)).concat([...nowLeaves.values()].filter((l) => l.annot === undefined && wasLeaves.has(l.id)), inner);
         body.sort((a, b) => a.order - b.order);
-        body.forEach((l) => parts.push(emitLeaf(fixMarker(l), sink, fontRefs)));
+        for (const l of body) parts.push(emitLeaf(await settle(l), sink, fontRefs));
       }
-      extra.forEach((l) => parts.push(emitLeaf(fixMarker(l), sink, fontRefs)));
+      for (const l of rest) parts.push(emitLeaf(await settle(l), sink, fontRefs));
       const newStream = ctx.register(ctx.flateStream(latin1Bytes(parts.join('\n'))));
 
       if (bodyChanged) {
@@ -1146,6 +1434,7 @@
         apRefs.forEach(dropUnused);
       }
     }
+    sweep();
     const out = await doc.save({ updateFieldAppearances: false, useObjectStreams: true });
     return { bytes: out, changed };
   }
@@ -1155,38 +1444,35 @@
     const p = doc.addPage([1, 1]);
     p.node.set(nm('MediaBox'), ctx.obj(box));
     p.node.delete(nm('CropBox'));
-    p.node.set(nm('Contents'), ctx.register(ctx.flateStream(latin1Bytes(content))));
+    p.node.set(nm('Contents'), ctx.register(ctx.stream(latin1Bytes(content))));
     p.node.set(nm('Resources'), sink.dict());
     return doc.getPageCount();
   }
   const freeLeaves = (info) => info.leaves.filter((l) => !l.locked);
 
   /**
-   * 文字の幅と輪郭を調べるための派生 PDF。ページを書き直すときは固定した文字の位置も要るので、
-   * 動かせる部品のあるページと、書き足しでも書き直すページ（余分な Q がある）では、固定した文字も含めて調べる。
+   * 表示と文字の読み取りに使う派生 PDF。1 回の書き出しで次の 3 種類をまとめて作る。
+   *   各ページ: 背景だけを残したもの / rasters: 画像部品を 1 つずつ描くページ / probes: 文字の幅と輪郭を調べるページ
+   * ページを書き直すときは固定した文字の位置も要るので、動かせる部品のあるページと、
+   * 書き足しでも書き直すページ（余分な Q がある）では、固定した文字も含めて調べる。
    */
-  async function buildProbePdf(bytes, pages) {
-    const doc = await L().PDFDocument.load(bytes, { updateMetadata: false });
-    const probes = [];
-    for (const info of pages) {
-      const body = freeLeaves(info).length || info.track.under > 0 ? info.leaves : [];
-      const texts = body.concat(info.annots.flatMap((a) => a.leaves)).filter((l) => l.kind === 'text' && !l.st.font.fixed);
-      if (!texts.length) continue;
-      const sink = new ResourceSink(doc.context);
-      const c = texts.map((l) => 'BT /' + sink.use('Font', l.st.font.name, l.st.font.raw) + ' ' + num(l.st.fs || 1) + ' Tf ' + serTok(l.show) + ' TJ ET').join('\n');
-      probes.push({ pageNo: addPageTo(doc, [0, 0, 100, 100], c, sink), texts, index: info.index });
-    }
-    return probes.length ? { bytes: await doc.save({ updateFieldAppearances: false, useObjectStreams: false }), probes } : null;
-  }
-
-  /** 表示用の派生 PDF。各ページは背景だけを残し、画像部品を 1 つずつ描くページを後ろに足す */
-  async function buildViewPdf(bytes, pages) {
+  async function buildWorkPdf(bytes, pages) {
     const doc = await L().PDFDocument.load(bytes, { updateMetadata: false });
     const ctx = doc.context;
-    const rasters = [];
+    const own = doc.getPages();                     // ページを足すたびに一覧が作り直されるので、先に取っておく
+    const rasters = [], probes = [];
+    let seen = 0;
+    const probe = (info, leaves) => {
+      const texts = leaves.filter((l) => l.kind === 'text' && !l.st.font.fixed);
+      if (!texts.length) return;
+      const sink = new ResourceSink(ctx);
+      const c = texts.map((l) => 'BT /' + sink.use('Font', l.st.font.name, l.st.font.raw) + ' ' + num(l.st.fs || 1) + ' Tf ' + serTok(l.show) + ' TJ ET').join('\n');
+      probes.push({ pageNo: addPageTo(doc, [0, 0, 100, 100], c, sink), texts, index: info.index });
+    };
     for (const info of pages) {
-      const free = freeLeaves(info);
-      const node = doc.getPage(info.index).node;
+      if (++seen % 8 === 0) await new Promise((r) => setTimeout(r, 0));      // 長い PDF でも画面を止めない
+      const free = freeLeaves(info), noted = info.annots.flatMap((a) => a.leaves);
+      const node = own[info.index].node;
       const base = node.Resources();
       if (info.annots.length) {
         const hide = new Set(info.annots.map((a) => a.k));
@@ -1195,36 +1481,42 @@
       if (free.length) {
         const sink = new ResourceSink(ctx, base);
         const content = info.leaves.filter((l) => l.locked).map((l) => emitLeaf(l, sink)).join('\n');
-        node.set(nm('Contents'), ctx.register(ctx.flateStream(latin1Bytes(content))));
+        node.set(nm('Contents'), ctx.register(ctx.stream(latin1Bytes(content))));
         node.set(nm('Resources'), sink.dict());
       }
-      for (const l of free.concat(info.annots.flatMap((a) => a.leaves))) {
+      for (const l of free.concat(noted)) {
         if (!l.raster || l.kind === 'text') continue;
         const b = rawBox(l, info.box);
         if (!b || b[2] - b[0] <= 0 || b[3] - b[1] <= 0) continue;
         const sink = new ResourceSink(ctx, base);
-        rasters.push({ pageNo: addPageTo(doc, b, emitLeaf(l, sink), sink), leaf: l, box: b });
+        rasters.push({ pageNo: addPageTo(doc, b, emitLeaf(l, sink), sink), leaf: l, box: b, index: info.index });
       }
+      if (!info.lock && (free.length || info.track.under > 0)) probe(info, info.leaves);
+      probe(info, noted);
     }
-    return { bytes: await doc.save({ updateFieldAppearances: false, useObjectStreams: false }), rasters };
+    return { bytes: await doc.save({ updateFieldAppearances: false, useObjectStreams: false }), rasters, probes };
   }
 
   /** フォント辞書から、文字コードの幅（バイト数）と名前を調べる */
   function fontInfo(pdfDoc, raw) {
     const ctx = pdfDoc.context;
     const d = deref(ctx, raw);
-    if (!d || !d.get) return { bytes: 0, name: '' };
+    if (!d || !d.get) return { bytes: 0, name: '', embedded: false };
     const sub = nameOf(dictGet(ctx, d, 'Subtype'));
     const enc = dictGet(ctx, d, 'Encoding');
-    const name = nameOf(dictGet(ctx, d, 'BaseFont'));
-    if (sub === 'Type0') return { bytes: nameOf(enc) === 'Identity-H' ? 2 : 0, name, vertical: nameOf(enc).endsWith('-V') };
-    return { bytes: sub === 'Type3' ? 0 : 1, name };
+    const name = nameOf(dictGet(ctx, d, 'BaseFont')).replace(/^[A-Z]{6}\+/, '');
+    const kids = dictGet(ctx, d, 'DescendantFonts');
+    const desc = dictGet(ctx, kids instanceof L().PDFArray ? deref(ctx, kids.get(0)) : d, 'FontDescriptor');
+    const embedded = sub === 'Type3' || ['FontFile', 'FontFile2', 'FontFile3'].some((k) => dictGet(ctx, desc, k));
+    if (sub === 'Type0') return { bytes: nameOf(enc) === 'Identity-H' ? 2 : 0, name, embedded };
+    return { bytes: sub === 'Type3' ? 0 : 1, name, embedded };
   }
 
   global.PdfEditModel = {
-    I, WHITE, mul, inv, apply, scaleOf, isIdentity, transformBox, unionBox, intersectBox, area, contains, bboxOfPoints,
-    parseContent, stringBytes, parsePage, buildObjects, groupLeaves, makeObj, rawBox, leafBox, objBox, fullCtm, lineScale,
-    segsD, mapSegs, flatten, transformObj, moveShape, lineKind, segEnds, setSegEnds, stretchLine, shapeLeaf, cloneObj, recolorObj, setWidthObj,
-    savePdf, buildProbePdf, buildViewPdf, lostComments, fontInfo, plainState, nextLeafId: () => ++leafSeq
+    I, WHITE, mul, inv, apply, scaleOf, isIdentity, transformBox, unionBox, area, contains, bboxOfPoints,
+    stringBytes, parsePage, buildObjects, groupLeaves, makeObj, rawBox, leafBox, objBox, fullCtm, lineScale,
+    segsD, mapSegs, flatten, transformObj, moveShape, lineKind, lineSpan, segEnds, setSegEnds, stretchLine, shapeLeaf, cloneObj, recolorObj, setWidthObj,
+    bakePath, thinH, isContainer, mainColor, canDash, setDashObj, dashOf, imageLeaf, textState, reorder, INITIAL,
+    savePdf, buildWorkPdf, lostComments, fontInfo, plainState, deref, dictGet, nameOf, nextLeafId: () => ++leafSeq
   };
 })(typeof window !== 'undefined' ? window : globalThis);
