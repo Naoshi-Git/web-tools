@@ -1,4 +1,4 @@
-/* N-in-1 PDF shared runtime v3.0.0 */
+/* N-in-1 PDF shared runtime v3.1.0 */
 (function (global) {
   'use strict';
 

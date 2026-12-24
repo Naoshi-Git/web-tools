@@ -1,6 +1,6 @@
 // CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private.
 /**
- * Web Tools Unified T3 UI Runtime v3.0.0
+ * Web Tools Unified T3 UI Runtime v3.1.0
  * - Theme management (Light / Dark / System) persisted under `konlab-theme`
  * - Resizable left sidebar (`t3-sidebar-width`) & docked right drawer (`t3-right-drawer-width`)
  * - Compact floating tool settings popover (`data-t3-popover-toggle`) with dynamic right-drawer inset
@@ -13,7 +13,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '3.0.0';
+  const SUITE_VERSION = '3.1.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -1564,6 +1564,13 @@
         '<rect x="19.2" y="15" width="4.6" height="1.8" rx="0.8" fill="#18181B"/>' +
         '<rect x="19.2" y="18.3" width="3.2" height="1.8" rx="0.8" fill="#18181B"/>' +
       '</svg>',
+    'pdf-editor':
+      '<svg class="t3-app-icon-img" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">' +
+        '<rect x="1" y="1" width="30" height="30" rx="7" fill="#18181B"/>' +
+        '<path d="M8.5 6.5h10.2l4.8 4.8v14.2a1.5 1.5 0 0 1-1.5 1.5H8.5A1.5 1.5 0 0 1 7 25.5V8a1.5 1.5 0 0 1 1.5-1.5Z" fill="#FFFFFF"/>' +
+        '<path d="M10 12.5h6M10 22.5h4" stroke="#A1A1AA" stroke-width="1.6" stroke-linecap="round"/>' +
+        '<circle cx="16.5" cy="17.5" r="4.6" fill="none" stroke="#EF4444" stroke-width="2"/>' +
+      '</svg>',
     'tiff-annotator':
       '<svg class="t3-app-icon-img" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">' +
         '<rect x="1" y="1" width="30" height="30" rx="7" fill="#18181B"/>' +
@@ -1599,6 +1606,7 @@
     'file-text': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>',
     columns: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="M12 5v14"/></svg>',
     image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
+    pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
     box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg>'
   };
 
@@ -1643,6 +1651,21 @@
         description: 'A3 横向きシートへの拡大・見開き配置に特化した割付ツール。ページ単位の回転や余白調整をリアルタイムプレビューで完結できます。',
         tags: ['PDF', 'A3拡大'],
         keywords: 'pdf a3 拡大 見開き 印刷 割付 ポスター ユーティリティ',
+        badgeVariant: 'neutral'
+      },
+      {
+        id: 'pdf-editor',
+        name: 'PDF 注釈エディター',
+        shortName: 'PDF 注釈エディター',
+        category: 'utility',
+        href: 'pdf-editor/index.html',
+        icon: 'shared/icons/favicon-pdf-editor.svg',
+        navIcon: 'pen',
+        shortcut: '4',
+        version: SUITE_VERSION,
+        description: '赤入れ済みの PDF や、スマホ・Acrobat で付けた注釈を部品として動かし、線を伸ばし、文字を打ち直して保存します。ファイルは端末の外に送られません。',
+        tags: ['PDF', '注釈編集'],
+        keywords: 'pdf 注釈 編集 添削 赤ペン 赤入れ マークアップ 下線 書き込み ユーティリティ',
         badgeVariant: 'neutral'
       },
       {
