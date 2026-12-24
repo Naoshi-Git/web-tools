@@ -1,12 +1,12 @@
-/* PDF 注釈エディター 右パネル（ファイル・レイヤー・部品・参照） v3.2.0 */
+/* PDF 注釈エディター 右と下のパネル（ファイル・ページ・レイヤー・部品） v3.3.0 */
 (() => {
   'use strict';
 
   const M = window.PdfEditModel, T = window.PdfText, PE = window.PdfEditor;
   const { app, bus, toast, clamp, svg } = PE;
   const $ = (id) => document.getElementById(id);
-  const drawer = $('peDrawer');
-  const pane = { files: $('peTabFiles'), layers: $('peTabLayers'), parts: $('peTabParts'), ref: $('peTabRef') };
+  const drawer = $('peDrawer'), bottom = $('peBottom');
+  const pane = { files: $('peTabFiles'), pages: $('peTabPages'), layers: $('peTabLayers'), parts: $('peTabParts'), ref: $('peTabRef') };
   const h = (tag, props = {}, ...kids) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(props)) {
@@ -21,11 +21,13 @@
     eyeOff: '<path d="M3 3l18 18M10.6 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.5 6.5A16.700 16.700 0 0 0 2 12s3.500 7 10 7a10.700 10.700 0 0 0 5-1.200"/>',
     lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     unlock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.500-2"/>',
+    split: '<path d="M12 3v18" stroke-dasharray="3 3"/><rect x="3" y="5" width="5" height="14" rx="1"/><rect x="16" y="5" width="5" height="14" rx="1"/>',
     close: '<path d="M18 6 6 18M6 6l12 12"/>', pen: '<path d="M17 3a2.850 2.850 0 1 1 4 4L7.500 20.500 2 22l1.500-5.500Z"/>', chev: '<path d="m9 6 6 6-6 6"/>'
   };
   const icon = (name) => { const s = svg('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }); s.innerHTML = ICON[name]; return s; };
   const iconBtn = (name, label, fn, cls = '') => h('button', { type: 'button', class: 'pe-mini ' + cls, 'aria-label': label, title: label, onclick: (e) => { e.stopPropagation(); fn(e); } }, icon(name));
-  const isOpen = (name) => !drawer.classList.contains('collapsed') && pane[name].classList.contains('active');
+  const hostOf = (name) => (bottom.contains(pane[name]) ? bottom : drawer);
+  const isOpen = (name) => !hostOf(name).classList.contains('collapsed') && pane[name].classList.contains('active');
   const mb = (n) => (n / 1048576).toFixed(n < 1048576 ? 2 : 1) + ' MB';
 
   /* ================= 持ち運べる部品 ================= */
@@ -41,8 +43,7 @@
         out.push({ k: 'image', bytes: new Uint8Array(await (await fetch(l.url)).arrayBuffer()), type: l.img ? l.img.type : 'image/png', box: l.imgBox, m: l.m });
       } else if (l.kind === 'path') {
         const b = M.bakePath(l);
-        const paint = (c) => (l.recolor && c.css !== M.WHITE ? l.recolor : c.css);
-        out.push({ k: 'path', segs: b.segs, clips: b.st.clips.map((c) => ({ segs: c.segs, rule: c.rule })), fill: l.fill ? paint(st.fill) : null, stroke: l.stroke ? paint(st.stroke) : null, rule: l.rule, lw: b.st.lw, d: b.st.d, J: st.J, j: st.j, ...common });
+        out.push({ k: 'path', segs: b.segs, clips: b.st.clips.map((c) => ({ segs: c.segs, rule: c.rule })), fill: l.fill ? st.fill.css : null, stroke: l.stroke ? st.stroke.css : null, rule: l.rule, lw: b.st.lw, d: b.st.d, J: st.J, j: st.j, ...common });
       } else if (l.chars && l.d) {
         const s = T.leafStyle(l), f = T.leafMatrix(l), z = l.kind === 'ntext' ? l.size : l.st.fs;
         out.push({ k: 'text', text: l.chars.map((c) => c.u).join(''), f: T.familyOf(l), b: !!s.b, i: !!s.i, color: s.color, size: z, tm: s.i && l.kind === 'text' && !l.italic ? M.mul([1, 0, 0.2, 1, 0, 0], f) : f, d: l.d, ...common });
@@ -212,22 +213,7 @@
     ['目印', ['ア', 'イ', 'ウ', 'エ', 'オ', 'あ', 'い', 'う', 'え', 'お'].map((c) => [c, () => badge(c), c, 'dot'])]
   ];
 
-  const openDb = () => new Promise((res, rej) => {
-    const r = indexedDB.open('web-tools-pdf-editor', 1);
-    r.onupgradeneeded = () => ['parts', 'fonts'].forEach((n) => r.result.createObjectStore(n, { keyPath: 'id', autoIncrement: true }));
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
-  async function store(mode, fn, name = 'parts') {
-    const db = await openDb();
-    try {
-      return await new Promise((res, rej) => {
-        const t = db.transaction(name, mode), q = fn(t.objectStore(name));
-        t.oncomplete = () => res(q.result);
-        t.onerror = t.onabort = () => rej(t.error);
-      });
-    } finally { db.close(); }
-  }
+  const store = PE.store.db;
   let userParts = null;
   async function loadParts() {
     if (!userParts) {
@@ -379,75 +365,147 @@
   bus.addEventListener('docs', renderFonts);
 
   /* ================= ファイル ================= */
+  const U = PE.units, narrow = () => matchMedia('(max-width: 960px)').matches;
+  let order = PE.prefs().order === 'slot' ? 'slot' : 'unit';
+  const shutDocs = new Set();
+  const edited = (doc, k) => (doc.loaded ? doc.state[k] !== doc.initial[k] : !!(doc.edits && doc.edits.pages.some((p) => p.k === k)));
   function renderFiles() {
     if (!isOpen('files')) return;
     const box = $('pe-doc-list');
     if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
-    box.replaceChildren(...app.docs.map((d) => {
-      const row = h('div', { class: 'pe-doc' + (d === app.doc ? ' is-active' : ''), role: 'listitem' });
-      const open = h('button', { type: 'button', class: 'pe-doc-open', title: d.name, 'aria-current': d === app.doc ? 'true' : undefined, onclick: () => PE.activate(d) },
-        h('span', { class: 'pe-doc-name' }, d.name),
-        h('small', {}, [d.infos.length ? `${d.infos.length} ページ` : null, mb(d.size), PE.isDirty(d) ? '未保存の編集あり' : null].filter(Boolean).join('・')));
-      const rename = () => {
-        const input = h('input', { type: 'text', class: 't3-input pe-rename', value: d.name.replace(/\.pdf$/i, ''), 'aria-label': 'ファイル名' });
-        let done = false;
-        const end = (keep) => { if (done) return; done = true; const n = PE.cleanName(input.value); if (keep && n) d.name = /\.pdf$/i.test(n) ? n : n + '.pdf'; input.remove(); if (d === app.doc) { PE.el.badge.textContent = PE.el.badge.title = d.name; } renderFiles(); };
-        input.addEventListener('keydown', (e) => { if (e.isComposing) return; if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false); });
-        input.addEventListener('blur', () => end(true));
-        open.replaceWith(input);
-        input.focus();
-        input.select();
-      };
-      row.append(open, iconBtn('pen', `「${d.name}」の名前を変える`, rename), iconBtn('close', `「${d.name}」を閉じる`, () => PE.closeDoc(d)));
-      return row;
-    }));
+    const h0 = app.doc.loaded ? U.here() : null, top = box.scrollTop;
+    box.replaceChildren(...app.docs.flatMap((d) => docRows(d, h0)));
+    box.scrollTop = top;
     $('pe-files-empty').hidden = app.docs.length > 0;
     $('pe-export-open').disabled = !app.docs.length;
+    $('pe-chain').hidden = app.docs.length < 2;
+    $('pe-split').hidden = !app.doc.loaded || U.of(app.doc).length < 2;
+  }
+  function renderPages() {
+    if (!isOpen('pages')) return;
+    $('pe-order').hidden = U.all().length < 2;
+    $('pe-order').querySelectorAll('[data-order]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.order === order)));
     renderThumbs();
   }
-  let thumbDoc = null, thumbs = [];
-  const thumbSeen = new IntersectionObserver((es) => es.forEach((e) => { const t = thumbs.find((x) => x.div === e.target); if (t) { t.visible = e.isIntersecting; drawThumb(t); } }), { rootMargin: '200px 0px' });
+  function renameBox(value, label, end) {
+    const input = h('input', { type: 'text', class: 't3-input pe-rename', value, 'aria-label': label });
+    let done = false;
+    const finish = (keep) => { if (done) return; done = true; const n = PE.cleanName(input.value); input.remove(); if (keep && n) end(n); renderFiles(); };
+    input.addEventListener('keydown', (e) => { if (e.isComposing) return; if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
+    input.addEventListener('blur', () => finish(true));
+    setTimeout(() => { input.focus(); input.select(); }, 0);
+    return input;
+  }
+  /** ファイルの行と、何人分も入っているときは生徒の行 */
+  function docRows(d, now) {
+    const us = U.of(d), many = us.length > 1, shut = shutDocs.has(d);
+    const row = h('div', { class: 'pe-doc' + (d === app.doc ? ' is-active' : ''), role: 'listitem' });
+    const open = h('button', { type: 'button', class: 'pe-doc-open', title: d.name, 'aria-current': d === app.doc ? 'true' : undefined, onclick: () => PE.activate(d) },
+      h('span', { class: 'pe-doc-name' }, d.name),
+      h('small', {}, [many ? `${us.length} 人` : null, U.countOf(d) ? `${U.countOf(d)} ページ` : null, mb(d.size), PE.isDirty(d) ? '未保存の編集あり' : null].filter(Boolean).join('・')));
+    const rename = () => open.replaceWith(renameBox(U.stem(d.name), 'ファイル名', (n) => { d.name = /\.pdf$/i.test(n) ? n : n + '.pdf'; if (d === app.doc) PE.el.badge.textContent = PE.el.badge.title = d.name; bus.dispatchEvent(new CustomEvent('docs')); }));
+    row.append(...[many ? h('button', { type: 'button', class: 'pe-layer-fold' + (shut ? '' : ' is-open'), 'aria-label': '生徒の一覧を開閉する', 'aria-expanded': String(!shut), onclick: () => { if (shut) shutDocs.delete(d); else shutDocs.add(d); renderFiles(); } }, icon('chev')) : null,
+      open, iconBtn('split', `「${d.name}」の生徒の区切りを直す`, () => U.edit(d)), iconBtn('pen', `「${d.name}」の名前を変える`, rename), iconBtn('close', `「${d.name}」を閉じる`, () => PE.closeDoc(d))].filter(Boolean));
+    if (!many || shut) return [row];
+    return [row, ...us.map((u) => {
+      const at = now && now.unit.doc === d && now.unit.at === u.at, dirty = u.pages.some((k) => edited(d, k));
+      const go = h('button', { type: 'button', class: 'pe-doc-open', title: u.name, 'aria-current': at ? 'true' : undefined, onclick: () => { U.goTo(u, U.scope === 'slot' && U.here() ? U.here().slot : undefined); if (narrow()) closeDrawer(); } },
+        h('span', { class: 'pe-doc-name' }, u.name), h('small', {}, `p.${u.pages[0] + 1}〜${u.pages[u.pages.length - 1] + 1}${dirty ? '・編集あり' : ''}`));
+      return h('div', { class: 'pe-doc pe-unit' + (at ? ' is-active' : ''), role: 'listitem' }, go,
+        iconBtn('pen', `「${u.name}」の名前を変える`, () => go.replaceWith(renameBox(u.name, '生徒の名前', (n) => U.set(d, d.sections.map((s, k) => (k === u.at ? { ...s, name: n } : s)))))));
+    })];
+  }
+
+  /* ---------- ページの一覧 ---------- */
+  // 縮小画像は文書ごとに持ち続け、切り替えても描き直さない。PDF を開いていない文書の分は、元の PDF から描く
+  let thumbs = [], thumbKey = '';
+  const thumbSeen = new IntersectionObserver((es) => es.forEach((e) => { const t = e.target.thumb; if (t) { t.visible = e.isIntersecting; drawThumb(t); } }), { rootMargin: '200px 0px' });
   let thumbQueue = Promise.resolve();
-  function renderThumbs() {
-    if (thumbDoc !== app.doc) {
-      thumbDoc = app.doc;
-      thumbSeen.disconnect();
-      thumbs.forEach((t) => { if (t.url) URL.revokeObjectURL(t.url); });
-      thumbs = app.pages.map((p) => {
-        const s = svg('svg', { viewBox: `0 0 ${p.w} ${p.h}`, 'aria-hidden': 'true' });
-        const bg = svg('image', { width: p.w, height: p.h, preserveAspectRatio: 'none' }, s), layer = svg('g', { transform: `matrix(${p.D.join(' ')})` }, s);
-        const div = h('button', { type: 'button', class: 'pe-thumb', 'aria-label': `${p.index + 1} ページへ移動`, onclick: () => { PE.goToPage(p.index); if (matchMedia('(max-width: 960px)').matches) closeDrawer(); } }, s, h('span', {}, String(p.index + 1)));
-        thumbSeen.observe(div);
-        return { p, div, bg, layer, visible: false, shown: null, url: null };
-      });
-      $('pe-thumbs').replaceChildren(...thumbs.map((t) => t.div));
-      $('pe-thumb-head').hidden = !thumbs.length;
+  function thumbGroups() {
+    if (order === 'slot') {
+      const list = U.all(), slots = [...new Set(list.flatMap((u) => u.slots))].sort((a, b) => U.slotOrder(a) - U.slotOrder(b));
+      return slots.map((s) => ({ slot: s, title: U.slotLabel(s), pages: list.map((u) => ({ doc: u.doc, k: U.pageAt(u, s), label: u.name, u, s })).filter((x) => x.k >= 0) }));
     }
-    thumbs.forEach(drawThumb);
+    if (!app.doc.loaded) return [];
+    const us = U.of(app.doc);
+    return us.map((u) => ({ title: us.length > 1 ? u.name : 'ページ', pages: u.pages.map((k, i) => ({ doc: app.doc, k, label: us.length > 1 ? U.slotLabel(u.slots[i]) : String(k + 1), u, s: u.slots[i] })) }));
+  }
+  async function renderThumbs() {
+    if (order === 'slot') { const miss = app.docs.filter((d) => !U.countOf(d)); for (const d of miss) { try { await U.pageCount(d); } catch (_) { d.count = 0; } } if (miss.length && !isOpen('pages')) return; }
+    const groups = thumbGroups(), key = order + groups.map((g) => g.title + ':' + g.pages.map((p) => `${p.doc.id}.${p.k}.${p.label}`).join()).join('/');
+    if (key !== thumbKey) {
+      thumbKey = key;
+      thumbSeen.disconnect();
+      thumbs = [];
+      $('pe-thumbs').replaceChildren(...groups.map((g) => h('section', { class: 'pe-thumb-group' }, h('h3', { class: 'pe-sub' }, g.title, g.slot ? h('small', {}, `${g.pages.length} 人`) : null),
+        h('div', { class: 'pe-thumbs' }, g.pages.map((q) => {
+          const s = svg('svg', { 'aria-hidden': 'true' }), bg = svg('image', { preserveAspectRatio: 'none' }, s), layer = svg('g', {}, s);
+          const div = h('button', { type: 'button', class: 'pe-thumb', title: q.label, 'aria-label': `${g.slot ? q.label + 'の' + g.title : (groups.length > 1 ? g.title + 'の' : '') + q.label + (groups.length > 1 ? '' : ' ページ')}へ移動`, onclick: async () => { if (q.doc !== app.doc) await U.goTo(q.u, q.s); else { if (app.pages[q.k].off) U.setScope('all'); PE.goToPage(q.k); } if (narrow()) closeDrawer(); } }, s, h('span', {}, q.label));
+          const t = div.thumb = { ...q, div, svg: s, bg, layer, visible: false, shown: null };
+          setBox(t);
+          thumbs.push(t);
+          thumbSeen.observe(div);
+          return div;
+        })))));
+    } else thumbs.forEach(drawThumb);
     markPage();
   }
+  function setBox(t, w, hh) {
+    const p = t.doc.pages[t.k], a = p ? [p.w, p.h] : w ? [w, hh] : [595, 842];
+    t.svg.setAttribute('viewBox', `0 0 ${a[0]} ${a[1]}`);
+    t.svg.style.aspectRatio = `${a[0]} / ${a[1]}`;
+    t.bg.setAttribute('width', a[0]);
+    t.bg.setAttribute('height', a[1]);
+    if (p) t.layer.setAttribute('transform', `matrix(${p.D.join(' ')})`);
+  }
+  // 縮小画像のためだけに開いた PDF。続けて使うあいだだけ持っておく
+  const lent = new Map();
+  function lend(doc) {
+    let v = lent.get(doc);
+    if (!v) {
+      // 手放してある表示用の PDF か、まだ解析していない元の PDF を開く
+      v = { pdf: (async () => PE.openInPdfjs(doc.loaded ? new Uint8Array(await doc.work.arrayBuffer()) : (await U.rawBytes(doc)).slice()))() };
+      lent.set(doc, v);
+    }
+    clearTimeout(v.timer);
+    v.timer = setTimeout(() => { lent.delete(doc); v.pdf.then((p) => p.destroy()).catch(() => {}); }, 8000);
+    return v.pdf;
+  }
   function drawThumb(t) {
-    const { p } = t, doc = p.doc;
-    if (!t.visible || !isOpen('files')) return;
-    if (!t.url && !t.busy) {
+    const { doc, k } = t;
+    if (!t.visible || !isOpen('pages') || doc.closed) return;
+    const p = doc.pages[k], have = doc.thumbs[k];
+    if ((!have || have.loaded !== doc.loaded) && !t.busy) {
       t.busy = true;
       thumbQueue = thumbQueue.then(async () => {
-        const pdf = p.alt || doc.viewPdf;
-        if (!pdf || doc !== app.doc) return;
-        t.url = URL.createObjectURL(await PE.renderPage(pdf, p.index + 1, 260 / p.w, 0.8));
-        t.bg.setAttribute('href', t.url);
-      }).catch(() => {}).finally(() => { t.busy = false; });
+        if (doc.closed || !t.div.isConnected) return;
+        const now = doc.thumbs[k];
+        if (!now || now.loaded !== doc.loaded) {
+          const loaded = doc.loaded, pdf = loaded && (p.alt || doc.viewPdf) ? p.alt || doc.viewPdf : await lend(doc), vp = (await pdf.getPage(k + 1)).getViewport({ scale: 1 });
+          const url = URL.createObjectURL(await PE.renderPage(pdf, k + 1, 260 / vp.width, 0.8));
+          if (now) URL.revokeObjectURL(now.url);
+          doc.thumbs[k] = { url, loaded, w: vp.width, h: vp.height };
+        }
+      }).catch(() => {}).finally(() => { t.busy = false; if (doc.thumbs[k]) drawThumb(t); });
     }
-    const objs = doc.state[p.index], key = objs.length + (doc.ready[p.index] ? 'r' : '');
+    if (have && t.url !== have.url) { t.url = have.url; t.bg.setAttribute('href', have.url); setBox(t, have.w, have.h); }
+    // 解析していない文書の縮小画像には、部品も描かれている
+    const objs = doc.loaded && have && have.loaded ? doc.state[k] : null, key = objs ? objs.length + (doc.ready[k] ? 'r' : '') : '';
     if (t.shown === objs && t.key === key && t.hidden === doc.hidden.size) return;
     Object.assign(t, { shown: objs, key, hidden: doc.hidden.size });
-    t.layer.replaceChildren(...objs.filter((o) => !doc.hidden.has(o.id)).map(PE.objNode));
-    t.div.classList.toggle('is-edited', objs !== doc.initial[p.index]);
+    t.layer.replaceChildren(...(objs || []).filter((o) => !doc.hidden.has(o.id)).map(PE.objNode));
+    t.div.classList.toggle('is-edited', edited(doc, k));
   }
   function markPage() {
-    const p = PE.currentPage();
-    thumbs.forEach((t) => t.div.classList.toggle('is-current', t.p === p));
+    const p = app.doc.loaded ? PE.currentPage() : null;
+    thumbs.forEach((t) => {
+      const on = !!p && t.doc === app.doc && t.k === p.index;
+      if (on && !t.div.classList.contains('is-current') && hostOf('pages') === bottom) { const b = $('pe-thumbs'), r = t.div.getBoundingClientRect(), v = b.getBoundingClientRect(); if (r.left < v.left || r.right > v.right) b.scrollLeft += r.left - v.left - (v.width - r.width) / 2; }
+      t.div.classList.toggle('is-current', on);
+    });
   }
+  $('pe-order').addEventListener('click', (e) => { const b = e.target.closest('[data-order]'); if (b) { order = b.dataset.order; PE.savePrefs({ order }); renderPages(); } });
+  $('pe-thumbs').addEventListener('wheel', (e) => { const b = $('pe-thumbs'); if (hostOf('pages') !== bottom || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) || b.scrollWidth <= b.clientWidth) return; e.preventDefault(); b.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY; }, { passive: false });
 
   /* ================= レイヤー ================= */
   const LAYERS = [['add', '書き足し'], ['annot', 'PDF の注釈'], ['red', '赤入れ'], ['body', '本文']];
@@ -463,48 +521,92 @@
     return labels.get(o);
   }
   const leafLabel = (l) => (l.chars ? `文字 ${l.chars.map((c) => c.u).join('').slice(0, 24)}` : l.raster ? '画像' : l.fill && !l.stroke ? '塗り' : '線・輪郭');
-  let layerKey = [];
+  let layerKey = [], openPages = new Set();
+  const layerScope = $('pe-layer-scope');
+  /** 一覧に出すページ。このページ / この生徒の全ページ / 同じ位置のページを全員分 */
+  function layerPages(p) {
+    const u = U.unitOf(app.doc, p.index), mode = layerScope.value;
+    if (mode === 'unit') return u.pages;
+    if (mode === 'slot') { const s = U.slotOf(app.doc, p.index); return U.of(app.doc).map((v) => U.pageAt(v, s)).filter((k) => k >= 0); }
+    return [p.index];
+  }
   function renderLayers(force) {
     if (!isOpen('layers')) return;
-    const p = app.selPage >= 0 ? app.pages[app.selPage] : PE.currentPage();
-    const box = $('pe-layer-list');
+    const p = app.selPage >= 0 ? app.pages[app.selPage] : app.doc.loaded ? PE.currentPage() : null;
+    const box = $('pe-layer-list'), us = app.doc.loaded ? U.of(app.doc) : [];
+    [...layerScope.options].forEach((o) => { o.hidden = o.disabled = o.value === 'slot' && us.length < 2; });
+    layerScope.hidden = !p || app.pages.length < 2;
+    if (layerScope.value === 'slot' && us.length < 2) layerScope.value = 'page';
     if (!p) { box.replaceChildren(h('p', { class: 'pe-note' }, 'PDF を開くと、ページの部品がここに並びます。')); $('pe-layer-page').textContent = ''; layerKey = []; return; }
-    const objs = app.state[p.index], key = [app.doc, p.index, objs, objs.length, app.sel.join(), app.lockBody, app.doc.hidden.size, app.doc.locked.size];
-    if (!force && key.every((v, k) => v === layerKey[k])) return;
+    const pages = layerPages(p), key = [app.doc, layerScope.value, app.sel.join(), app.selPage, app.lockBody, app.doc.hidden.size, app.doc.locked.size, app.doc.sections, ...pages.flatMap((k) => [k, app.state[k], app.state[k].length])];
+    if (!force && key.length === layerKey.length && key.every((v, k) => v === layerKey[k])) return;
+    if (layerKey[0] !== app.doc) openPages = new Set();
     layerKey = key;
-    $('pe-layer-page').textContent = `${p.index + 1} ページ・${objs.length} 個`;
+    const total = pages.reduce((s, k) => s + app.state[k].length, 0), u = U.unitOf(app.doc, p.index);
+    $('pe-layer-page').textContent = pages.length > 1 ? `${layerScope.value === 'unit' ? u.name : U.slotLabel(U.slotOf(app.doc, p.index))}・${total} 個` : `${us.length > 1 ? `${u.name}・${U.slotLabel(U.slotOf(app.doc, p.index))}` : `${p.index + 1} ページ`}・${total} 個`;
     $('pe-layer-front').disabled = $('pe-layer-back').disabled = !app.sel.length;
-    const { hidden, locked } = app.doc;
-    const flip = (set, ids) => { const on = ids.every((i) => set.has(i)); ids.forEach((i) => (on ? set.delete(i) : set.add(i))); p.shown = null; if (app.sel.some((i) => hidden.has(i) || locked.has(i))) PE.select(-1, []); else PE.refreshAll(); renderLayers(true); };
     const top = box.scrollTop;
+    if (pages.length === 1) box.replaceChildren(...pageLayers(app.pages[pages[0]]));
+    else {
+      // まとめて出すときは、いまのページだけを開いておき、ほかは押したときに中身を作る
+      box.replaceChildren(allSwitch(pages), ...pages.map((k) => {
+        const q = app.pages[k], open = k === p.index || openPages.has(k), objs = app.state[k];
+        const name = layerScope.value === 'slot' ? U.unitOf(app.doc, k).name : U.slotLabel(U.slotOf(app.doc, k));
+        return h('section', { class: 'pe-layer-group' }, h('div', { class: 'pe-layer-head' },
+          h('button', { type: 'button', class: 'pe-layer-fold' + (open ? ' is-open' : ''), 'aria-expanded': String(open), onclick: () => { if (openPages.has(k)) openPages.delete(k); else openPages.add(k); if (k !== p.index && openPages.has(k)) PE.goToPage(k); renderLayers(true); } }, icon('chev'), `${name}（${objs.length}）`), ...switches([[k, objs]], name)),
+        open ? pageLayers(q) : null);
+      }));
+    }
+    box.scrollTop = top;
+    const sel = box.querySelector('.is-sel');
+    if (sel && !box.contains(document.activeElement)) sel.scrollIntoView({ block: 'nearest' });
+  }
+  /** 表示・固定をまとめて切り替える。list: [[ページ, 部品の配列]] */
+  function flip(set, list) {
+    const { hidden, locked } = app.doc, ids = list.flatMap(([, objs]) => objs.map((o) => o.id)), on = ids.every((i) => set.has(i));
+    ids.forEach((i) => (on ? set.delete(i) : set.add(i)));
+    list.forEach(([k]) => { app.pages[k].shown = null; });
+    if (app.sel.some((i) => hidden.has(i) || locked.has(i))) PE.select(-1, []); else PE.refreshAll();
+    renderLayers(true);
+  }
+  function switches(list, name) {
+    const { hidden, locked } = app.doc, ids = list.flatMap(([, objs]) => objs.map((o) => o.id)), off = ids.length > 0 && ids.every((i) => hidden.has(i)), fix = ids.length > 0 && ids.every((i) => locked.has(i));
+    return [iconBtn(off ? 'eyeOff' : 'eye', `${name}の表示を切り替える`, () => flip(hidden, list), off ? 'is-on' : ''), iconBtn(fix ? 'lock' : 'unlock', `${name}の固定を切り替える`, () => flip(locked, list), fix ? 'is-on' : '')];
+  }
+  /** 全部のページにわたって、層ごとに表示・固定を切り替える行 */
+  function allSwitch(pages) {
+    return h('section', { class: 'pe-layer-group' }, LAYERS.map(([id, name]) => {
+      const list = pages.map((k) => [k, app.state[k].filter((o) => PE.layerOf(o, app.infos[k]) === id)]).filter(([, l]) => l.length);
+      return list.length ? h('div', { class: 'pe-layer-head' }, h('span', { class: 'pe-layer-all' }, `すべての${name}（${list.reduce((s, [, l]) => s + l.length, 0)}）`), ...switches(list, `すべての${name}`)) : null;
+    }));
+  }
+  function pageLayers(p) {
+    const k = p.index, objs = app.state[k], { hidden, locked } = app.doc;
     const sections = LAYERS.map(([id, name]) => {
-      const list = objs.filter((o) => PE.layerOf(o, app.infos[p.index]) === id).reverse();
+      const list = objs.filter((o) => PE.layerOf(o, app.infos[k]) === id).reverse();
       if (!list.length) return null;
-      const ids = list.map((o) => o.id), shut = closedLayers.has(id) && !ids.some((i) => app.sel.includes(i));
+      const shut = closedLayers.has(id) && !list.some((o) => app.selPage === k && app.sel.includes(o.id));
       const head = h('div', { class: 'pe-layer-head' },
-        h('button', { type: 'button', class: 'pe-layer-fold' + (shut ? '' : ' is-open'), 'aria-expanded': String(!shut), onclick: () => { if (closedLayers.has(id)) closedLayers.delete(id); else closedLayers.add(id); renderLayers(true); } }, icon('chev'), `${name}（${list.length}）`),
-        iconBtn(ids.every((i) => hidden.has(i)) ? 'eyeOff' : 'eye', `${name}の表示を切り替える`, () => flip(hidden, ids)), iconBtn(ids.every((i) => locked.has(i)) ? 'lock' : 'unlock', `${name}の固定を切り替える`, () => flip(locked, ids)));
+        h('button', { type: 'button', class: 'pe-layer-fold' + (shut ? '' : ' is-open'), 'aria-expanded': String(!shut), onclick: () => { if (closedLayers.has(id)) closedLayers.delete(id); else closedLayers.add(id); renderLayers(true); } }, icon('chev'), `${name}（${list.length}）`), ...switches([[k, list]], name));
       const rows = shut ? [] : list.slice(0, 400).map((o) => {
-        const off = hidden.has(o.id), fix = locked.has(o.id), many = o.leaves.length > 1, expanded = openObjs.has(o.id);
-        const row = h('div', { class: 'pe-layer' + (app.sel.includes(o.id) && app.selPage === p.index ? ' is-sel' : '') + (off ? ' is-off' : ''), 'data-id': o.id },
+        const off = hidden.has(o.id), many = o.leaves.length > 1, expanded = openObjs.has(o.id);
+        const row = h('div', { class: 'pe-layer' + (app.sel.includes(o.id) && app.selPage === k ? ' is-sel' : '') + (off ? ' is-off' : ''), 'data-id': o.id },
           many ? h('button', { type: 'button', class: 'pe-layer-fold' + (expanded ? ' is-open' : ''), 'aria-label': '中身を表示', 'aria-expanded': String(expanded), onclick: () => { if (expanded) openObjs.delete(o.id); else openObjs.add(o.id); renderLayers(true); } }, icon('chev')) : h('span', { class: 'pe-layer-gap' }),
           h('i', { class: 'pe-layer-kind', style: `--c:${PE.KIND_COLORS[PE.objKind(o)]}`, title: KIND[PE.objKind(o)] }),
           h('button', { type: 'button', class: 'pe-layer-name', disabled: PE.isLocked(p, o), onclick: (e) => {
-            const add = (e.shiftKey || e.ctrlKey || e.metaKey) && app.selPage === p.index;
-            PE.select(p.index, add ? (app.sel.includes(o.id) ? app.sel.filter((x) => x !== o.id) : app.sel.concat(o.id)) : [o.id]);
+            const add = (e.shiftKey || e.ctrlKey || e.metaKey) && app.selPage === k;
+            if (p.off) U.setScope('all');
+            PE.select(k, add ? (app.sel.includes(o.id) ? app.sel.filter((x) => x !== o.id) : app.sel.concat(o.id)) : [o.id]);
             reveal(p, o);
-          } }, labelOf(o)),
-          iconBtn(off ? 'eyeOff' : 'eye', off ? '表示する' : '隠す', () => flip(hidden, [o.id]), off ? 'is-on' : ''), iconBtn(fix ? 'lock' : 'unlock', fix ? '固定を外す' : '固定する', () => flip(locked, [o.id]), fix ? 'is-on' : ''));
+          } }, labelOf(o)), ...switches([[k, [o]]], labelOf(o)));
         return expanded ? [row, ...o.leaves.slice().reverse().slice(0, 60).map((l) => h('div', { class: 'pe-leaf' }, leafLabel(l)))] : [row];
       }).flat();
       if (!shut && list.length > 400) rows.push(h('p', { class: 'pe-note' }, `ほか ${list.length - 400} 個`));
       return h('section', {}, head, rows);
     }).filter(Boolean);
-    box.replaceChildren(...(sections.length ? sections : [h('p', { class: 'pe-note' }, app.doc.ready[p.index] ? 'このページには動かせる部品がありません。' : '読み取り中です…')]));
-    box.scrollTop = top;
-    const sel = box.querySelector('.is-sel');
-    if (sel && !box.contains(document.activeElement)) sel.scrollIntoView({ block: 'nearest' });
+    return sections.length ? sections : [h('p', { class: 'pe-note' }, app.doc.ready[k] ? 'このページには動かせる部品がありません。' : '読み取り中です…')];
   }
+  layerScope.addEventListener('change', () => renderLayers(true));
   function reveal(p, o) {
     const b = M.objBox(o), r = p.div.getBoundingClientRect(), v = PE.el.view.getBoundingClientRect();
     if (!b) return;
@@ -514,151 +616,98 @@
   $('pe-layer-front').addEventListener('click', () => PE.reorderSelected(true));
   $('pe-layer-back').addEventListener('click', () => PE.reorderSelected(false));
 
-  /* ================= 参照 ================= */
-  const refs = [];
-  let ref = null, refSeq = 0, refZoom = 1, refPages = [];
-  const refSel = $('pe-ref-select'), refView = $('pe-ref-view');
-  function renderRefList() {
-    const now = refSel.value;
-    refSel.replaceChildren(h('option', { value: '' }, '選んでください'),
-      refs.length ? h('optgroup', { label: '参照用に開いたもの' }, refs.map((r) => h('option', { value: r.id }, r.name))) : null,
-      app.docs.length ? h('optgroup', { label: '編集中のファイル' }, app.docs.map((d) => h('option', { value: 'd' + d.id }, d.name))) : null);
-    refSel.value = [...refSel.options].some((o) => o.value === now) ? now : '';
-    if (!refSel.value && ref) showRef('');
-  }
-  async function showRef(value) {
-    const my = ++refSeq;
-    refSel.value = value;
-    if (ref && ref.pdf) ref.pdf.destroy().catch(() => {});
-    refPages.forEach((q) => { if (q.url) URL.revokeObjectURL(q.url); });
-    ref = null;
-    refPages = [];
-    refSeen.disconnect();
-    refView.replaceChildren();
-    if (!value) { refView.append(h('p', { class: 'pe-note' }, '模範解答や、ほかの添削を見ながら作業できます。ここに出したものは編集も保存もされません。')); return; }
-    const src = refs.find((r) => r.id === value), doc = app.docs.find((d) => 'd' + d.id === value);
-    refView.append(h('p', { class: 'pe-note' }, '読み込んでいます…'));
-    try {
-      if (src && src.image) {
-        ref = { value };
-        const url = URL.createObjectURL(src.image);
-        refPages = [{ url }];
-        refView.replaceChildren(h('img', { src: url, alt: src.name, class: 'pe-ref-page is-ready' }));
-        zoomRef();
-        return;
-      }
-      const bytes = src ? new Uint8Array(await src.pdf.arrayBuffer()) : (await PE.prepare(doc)).slice();
-      const pdf = await PE.openInPdfjs(bytes);
-      if (my !== refSeq) { pdf.destroy(); return; }
-      ref = { value, pdf };
-      const first = (await pdf.getPage(1)).getViewport({ scale: 1 });
-      refPages = Array.from({ length: pdf.numPages }, (_, k) => {
-        const img = h('img', { alt: `${k + 1} ページ`, class: 'pe-ref-page' });
-        img.style.aspectRatio = `${first.width} / ${first.height}`;
-        return { k, img, url: null, scale: 0 };
-      });
-      refView.replaceChildren(...refPages.map((q) => q.img));
-      refPages.forEach((q) => refSeen.observe(q.img));
-      zoomRef();
-      followRef();
-    } catch (e) {
-      if (my !== refSeq) return;
-      console.warn(e);
-      refView.replaceChildren(h('p', { class: 'pe-note' }, '表示できませんでした。'));
-    }
-  }
-  let refQueue = Promise.resolve();
-  const refSeen = new IntersectionObserver((es) => es.forEach((e) => { const q = refPages.find((x) => x.img === e.target); if (q) { q.visible = e.isIntersecting; drawRef(q); } }), { root: refView, rootMargin: '300px 0px' });
-  function drawRef(q) {
-    if (!q.visible || !ref || !ref.pdf) return;
-    const pdf = ref.pdf;
-    refQueue = refQueue.then(async () => {
-      if (!ref || ref.pdf !== pdf || !q.visible) return;
-      const page = await pdf.getPage(q.k + 1), base = page.getViewport({ scale: 1 });
-      const want = Math.min(4, refView.clientWidth * refZoom * Math.min(2, devicePixelRatio || 1) / base.width);
-      if (q.scale >= want * 0.85) return;
-      q.scale = want;
-      const url = URL.createObjectURL(await PE.renderPage(pdf, q.k + 1, want, 0.88));
-      if (!ref || ref.pdf !== pdf) { URL.revokeObjectURL(url); return; }
-      if (q.url) URL.revokeObjectURL(q.url);
-      q.url = url;
-      q.img.style.aspectRatio = `${base.width} / ${base.height}`;
-      q.img.src = url;
-      q.img.classList.add('is-ready');
-    }).catch((e) => console.warn('参照の描画に失敗', e.message));
-  }
-  function zoomRef(z = refZoom) {
-    const k = refView.scrollHeight ? refView.scrollTop / refView.scrollHeight : 0;
-    refZoom = clamp(z, 1, 5);
-    refView.style.setProperty('--z', refZoom);
-    refView.scrollTop = k * refView.scrollHeight;
-    $('pe-ref-zoom').textContent = Math.round(refZoom * 100) + '%';
-    refPages.forEach(drawRef);
-  }
-  let refAt = -1;
-  function followRef() {
-    if (!$('pe-ref-follow').checked || !ref || !ref.pdf || !isOpen('ref')) return;
-    const p = PE.currentPage();
-    if (!p || p.index === refAt) return;
-    refAt = p.index;
-    const q = refPages[Math.min(p.index, refPages.length - 1)];
-    if (q) refView.scrollTop = q.img.offsetTop - refView.offsetTop;
-  }
-  refSel.addEventListener('change', () => { refAt = -1; showRef(refSel.value); });
-  $('pe-ref-open').addEventListener('click', () => $('pe-ref-file').click());
-  $('pe-ref-file').addEventListener('change', async (e) => {
-    const files = [...e.target.files];
-    e.target.value = '';
-    let last = null;
-    for (const f of files) {
-      const pdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
-      if (!pdf && !f.type.startsWith('image/')) { toast(`${f.name} は表示できません`, 'warn'); continue; }
-      last = { id: 'r' + (refs.length + 1) + '-' + Date.now(), name: f.name, [pdf ? 'pdf' : 'image']: f };
-      refs.push(last);
-    }
-    if (last) { renderRefList(); refAt = -1; showRef(last.id); }
-  });
-  $('pe-ref-in').addEventListener('click', () => zoomRef(refZoom * 1.3));
-  $('pe-ref-out').addEventListener('click', () => zoomRef(refZoom / 1.3));
-  $('pe-ref-zoom').addEventListener('click', () => zoomRef(1));
-  $('pe-ref-follow').addEventListener('change', () => { refAt = -1; followRef(); });
-  $('pe-ref-reload').addEventListener('click', () => { if (refSel.value) { refAt = -1; showRef(refSel.value); } });
-  $('pe-ref-wide').addEventListener('click', (e) => {
-    const on = drawer.classList.toggle('is-wide');
-    e.currentTarget.setAttribute('aria-pressed', String(on));
-    setTimeout(() => refPages.forEach(drawRef), 320);
-  });
-
   /* ================= 共通 ================= */
   function closeDrawer() { const b = drawer.querySelector('[data-t3-drawer-close]'); if (b && !drawer.classList.contains('collapsed')) b.click(); }
   function openTab(name) {
-    drawer.querySelector(`[data-tab-target="${pane[name].id}"]`).click();
-    if (drawer.classList.contains('collapsed')) document.querySelector('[data-t3-drawer-toggle="peDrawer"]').click();
+    const host = hostOf(name);
+    host.querySelector(`[data-tab-target="${pane[name].id}"]`).click();
+    if (host.classList.contains('collapsed')) toggleHost(host);
   }
+  const toggleHost = (host) => (host === bottom ? showBottom(bottom.classList.contains('collapsed')) : document.querySelector('[data-t3-drawer-toggle="peDrawer"]').click());
+
+  /* ---------- 下のパネル ---------- */
+  function showBottom(on) {
+    // 欄をすべて右へ移してあるときは、ページの一覧を下に戻して開く
+    if (on && !bottom.querySelector('.t3-tab-pane')) dock('pages', bottom);
+    bottom.classList.toggle('collapsed', !on);
+    bottom.inert = !on;
+    $('pe-bottom-toggle').setAttribute('aria-pressed', String(on));
+    renderOpen();
+  }
+  function setHeight(px, save) {
+    const full = bottom.parentNode.clientHeight || 800, v = clamp(Math.round(px), 120, Math.max(140, full - 180));
+    bottom.style.setProperty('--h', v + 'px');
+    $('pe-bottom-grip').setAttribute('aria-valuenow', v);
+    if (save) PE.savePrefs({ bottomH: v });
+    return v;
+  }
+  /** 欄を右と下のパネルの間で移す。それぞれのパネルには、置いてある欄のタブだけを出す */
+  function dock(name, host) {
+    const from = hostOf(name), id = pane[name].id;
+    if (from === host) return;
+    host.querySelector('.t3-right-drawer-body').append(pane[name]);
+    for (const x of [drawer, bottom]) x.querySelector(`[data-tab-target="${id}"]`).hidden = x !== host;
+    const next = from.querySelector('.t3-panel-tab:not([hidden])');
+    if (next) { if (!from.querySelector('.t3-tab-pane.active')) next.click(); } else if (!from.classList.contains('collapsed')) toggleHost(from);
+    host.querySelector(`[data-tab-target="${id}"]`).click();
+  }
+  const nameOfActive = (host) => Object.keys(pane).find((n) => hostOf(n) === host && pane[n].classList.contains('active'));
+  document.querySelectorAll('[data-dock]').forEach((b) => b.addEventListener('click', () => {
+    const down = b.dataset.dock === 'bottom', name = nameOfActive(down ? drawer : bottom);
+    if (!name) return;
+    dock(name, down ? bottom : drawer);
+    PE.savePrefs({ dock: Object.fromEntries(Object.keys(pane).map((n) => [n, hostOf(n) === bottom ? 'bottom' : 'right'])) });
+    if (hostOf(name).classList.contains('collapsed')) toggleHost(hostOf(name)); else renderOpen();
+  }));
+  // 欄が 1 つもない右のパネルを開いたときは、ファイルの一覧を戻す
+  new MutationObserver(() => { if (!drawer.classList.contains('collapsed') && !drawer.querySelector('.t3-tab-pane')) dock('files', drawer); renderOpen(); }).observe(drawer, { attributes: true, attributeFilter: ['class'] });
+  $('pe-bottom-toggle').addEventListener('click', () => toggleHost(bottom));
+  $('pe-bottom-close').addEventListener('click', () => showBottom(false));
+  const grip = $('pe-bottom-grip');
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const y = e.clientY, h0 = bottom.offsetHeight;
+    const move = (m) => setHeight(h0 + y - m.clientY);
+    const end = () => { grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', end); grip.removeEventListener('pointercancel', end); setHeight(bottom.offsetHeight, true); };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+  });
+  grip.addEventListener('keydown', (e) => { const d = { ArrowUp: 24, ArrowDown: -24 }[e.key]; if (d) { e.preventDefault(); setHeight(bottom.offsetHeight + d, true); } });
+  grip.addEventListener('dblclick', () => setHeight(220, true));
   function renderOpen() {
     renderFiles();
+    renderPages();
     renderLayers();
     if (isOpen('parts')) renderParts();
-    if (isOpen('ref')) { renderRefList(); followRef(); if (!ref && !refView.childNodes.length) showRef(''); refPages.forEach(drawRef); }
-    // class の変更を見張っているので、付いているときだけ外す（毎回外すと自分の変更に反応し続ける）
-    else if (drawer.classList.contains('is-wide')) { drawer.classList.remove('is-wide'); $('pe-ref-wide').setAttribute('aria-pressed', 'false'); }
+    bus.dispatchEvent(new CustomEvent('panel'));
   }
   let raf = 0;
   const later = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderFilesLight(); renderLayers(); }); };
   let dirtyKey = '';
   function renderFilesLight() {
     // 一覧は、未保存の印が変わったときだけ作り直す
-    const key = app.docs.map((d) => d.id + (PE.isDirty(d) ? '*' : '')).join() + app.doc.id;
-    if (key !== dirtyKey) { dirtyKey = key; renderFiles(); } else if (isOpen('files')) thumbs.forEach(drawThumb);
+    const key = app.docs.map((d) => d.id + (PE.isDirty(d) ? '*' : '') + (d.loaded ? U.of(d).map((u) => +u.pages.some((k) => edited(d, k))).join('') : '')).join() + app.doc.id;
+    if (key !== dirtyKey) { dirtyKey = key; renderFiles(); }
+    if (isOpen('pages')) thumbs.forEach(drawThumb);
   }
   bus.addEventListener('change', later);
   bus.addEventListener('page', (e) => { if (e.detail.doc === app.doc) later(); });
-  bus.addEventListener('docs', () => { renderFiles(); if (isOpen('ref')) renderRefList(); });
-  bus.addEventListener('scroll', () => { if (isOpen('files')) markPage(); if (isOpen('layers') && app.selPage < 0) later(); if (isOpen('ref')) followRef(); });
+  bus.addEventListener('docs', () => { renderFiles(); renderPages(); });
+  bus.addEventListener('units', () => { renderFiles(); renderPages(); renderLayers(true); });
+  // 送っているあいだは印だけを動かし、生徒が変わったときに一覧を作り直す
+  let atUnit = '';
+  bus.addEventListener('scroll', () => {
+    if (isOpen('files') && app.doc.loaded) { const now = U.here(), key = now && `${app.doc.id}.${now.unit.at}`; if (key !== atUnit) { atUnit = key; renderFiles(); } }
+    if (isOpen('pages')) markPage();
+    if (isOpen('layers') && app.selPage < 0) later();
+  });
   bus.addEventListener('many', () => openTab('files'));
-  drawer.addEventListener('t3:tabchange', renderOpen);
-  new MutationObserver(renderOpen).observe(drawer, { attributes: true, attributeFilter: ['class'] });
+  [drawer, bottom].forEach((x) => x.addEventListener('t3:tabchange', renderOpen));
+  setHeight(PE.prefs().bottomH || 220);
+  Object.entries(PE.prefs().dock || {}).forEach(([n, at]) => { if (pane[n]) dock(n, at === 'bottom' ? bottom : drawer); });
   renderOpen();
 
-  Object.assign(PE, { panel: { openTab, h, mb } });
+  Object.assign(PE, { panel: { openTab, h, mb, labelOf, icon, iconBtn, isOpen, toPortable, fromPortable, moveBy, uprightOf } });
 })();
