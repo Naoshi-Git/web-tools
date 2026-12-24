@@ -1,6 +1,6 @@
 // CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private.
 /**
- * Web Tools Unified T3 UI Runtime v3.2.0
+ * Web Tools Unified T3 UI Runtime v3.3.0
  * - Theme management (Light / Dark / System) persisted under `konlab-theme`
  * - Resizable left sidebar (`t3-sidebar-width`) & docked right drawer (`t3-right-drawer-width`)
  * - Compact floating tool settings popover (`data-t3-popover-toggle`) with dynamic right-drawer inset
@@ -13,7 +13,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '3.2.0';
+  const SUITE_VERSION = '3.3.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -726,16 +726,27 @@
   /* ========================================================================
      Floating Settings Popover & Docked Right Side Tab Drawer
      ======================================================================== */
+  // `data-t3-drawer-max="70vw"` lets one page widen its drawer; without it the shared 440px limit applies.
+  // A widened drawer keeps its own saved width so other pages are unaffected.
+  function drawerMaxWidth(drawer) {
+    const m = /^(\d+)vw$/.exec((drawer && drawer.dataset.t3DrawerMax) || '');
+    return m ? Math.max(440, Math.round(global.innerWidth * Number(m[1]) / 100)) : 440;
+  }
+  function drawerWidthKey(drawer) {
+    return drawer.dataset.t3DrawerMax ? `${RIGHT_DRAWER_W_KEY}:wide` : RIGHT_DRAWER_W_KEY;
+  }
+
   function getDrawerTargetWidth(drawer) {
     if (!drawer) return 304;
+    const maxW = drawerMaxWidth(drawer);
     const cs = getComputedStyle(drawer);
     const rawVar = cs.getPropertyValue('--t3-right-drawer-w').trim();
     const parsedVar = parseInt(rawVar, 10);
-    if (Number.isFinite(parsedVar) && parsedVar >= 240 && parsedVar <= 440) {
+    if (Number.isFinite(parsedVar) && parsedVar >= 240 && parsedVar <= maxW) {
       return parsedVar;
     }
     const rectW = Math.round(drawer.getBoundingClientRect().width);
-    if (rectW >= 240 && rectW <= 440) return rectW;
+    if (rectW >= 240 && rectW <= maxW) return rectW;
     return 304;
   }
 
@@ -826,13 +837,13 @@
   function initPopoversAndDrawers() {
 
     try {
-      const saved = parseInt(localStorage.getItem(RIGHT_DRAWER_W_KEY) || '', 10);
-      if (Number.isFinite(saved) && saved >= 240 && saved <= 440) {
+      document.querySelectorAll('.t3-right-drawer').forEach((d) => {
+        if (d.dataset.t3DrawerMax) d.style.setProperty('--t3-right-drawer-max', `max(440px, ${d.dataset.t3DrawerMax})`);
+        const saved = parseInt(localStorage.getItem(drawerWidthKey(d)) || '', 10);
+        if (!Number.isFinite(saved) || saved < 240 || saved > drawerMaxWidth(d)) return;
         document.documentElement.style.setProperty('--t3-right-drawer-w', `${saved}px`);
-        document.querySelectorAll('.t3-right-drawer').forEach((d) => {
-          d.style.setProperty('--t3-right-drawer-w', `${saved}px`);
-        });
-      }
+        d.style.setProperty('--t3-right-drawer-w', `${saved}px`);
+      });
     } catch (_) {
       // ignore
     }
@@ -971,7 +982,7 @@
       });
       resizer.addEventListener('pointermove', (e) => {
         if (!dragging) return;
-        const nextW = Math.min(440, Math.max(240, Math.round(startW + (startX - e.clientX))));
+        const nextW = Math.min(drawerMaxWidth(drawer), Math.max(240, Math.round(startW + (startX - e.clientX))));
         document.documentElement.style.setProperty('--t3-right-drawer-w', `${nextW}px`);
         drawer.style.setProperty('--t3-right-drawer-w', `${nextW}px`);
         syncPopoverRightOffset();
@@ -984,7 +995,7 @@
         document.body.style.cursor = '';
         const w = Math.round(drawer.getBoundingClientRect().width);
         try {
-          localStorage.setItem(RIGHT_DRAWER_W_KEY, String(w));
+          localStorage.setItem(drawerWidthKey(drawer), String(w));
         } catch (_) {
           // ignore
         }
@@ -997,7 +1008,7 @@
         document.documentElement.style.removeProperty('--t3-right-drawer-w');
         drawer.style.removeProperty('--t3-right-drawer-w');
         try {
-          localStorage.removeItem(RIGHT_DRAWER_W_KEY);
+          localStorage.removeItem(drawerWidthKey(drawer));
         } catch (_) {
           // ignore
         }

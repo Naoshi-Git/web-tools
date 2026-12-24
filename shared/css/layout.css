@@ -1,6 +1,6 @@
 /* CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private. */
 /* ==========================================================================
-   T3 Design System v3.2.0 — Layout (App Shell, Sidebar, Topbar, Right Drawer, Responsive)
+   T3 Design System v3.3.0 — Layout (App Shell, Sidebar, Topbar, Right Drawer, Responsive)
    ========================================================================== */
 
 /* ==========================================================================
@@ -367,7 +367,7 @@
 .t3-right-drawer {
   width: var(--t3-right-drawer-w, 304px);
   min-width: 240px;
-  max-width: 440px;
+  max-width: var(--t3-right-drawer-max, 440px);
   flex: 0 0 auto;
   background: var(--t3-sidebar-bg);
   border-left: 1px solid var(--t3-border);

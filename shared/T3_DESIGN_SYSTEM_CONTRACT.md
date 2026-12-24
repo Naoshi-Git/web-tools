@@ -61,7 +61,7 @@ Public 側で未使用でも `Naoshi-Git/web-tools-private` の git-md / rab / p
 共通 runtime が認識する属性は次のとおり。既存属性の意味を変えず、追加属性は後方互換にする。
 
 - shell/registry: `data-t3-sidebar`, `data-t3-portal`, `data-t3-preload-fallback`, `data-active-app`, `data-base-path`, `data-show-search`, `data-t3-guide-href`
-- drawer/sidebar/popover: `data-t3-drawer-collapse-below`, `data-t3-sidebar-toggle`, `data-t3-drawer-toggle`, `data-t3-popover-toggle`, `data-t3-popover-close`, `data-t3-drawer-close`, `data-t3-tabs`
+- drawer/sidebar/popover: `data-t3-drawer-collapse-below`, `data-t3-sidebar-toggle`, `data-t3-drawer-toggle`, `data-t3-drawer-max`（省略時は 440px。`70vw` のように書くと、その画面だけ広げられる）, `data-t3-popover-toggle`, `data-t3-popover-close`, `data-t3-drawer-close`, `data-t3-tabs`
 - settings/help/theme: `data-t3-open-settings`, `data-t3-guide-href`, `data-t3-theme-toggle`, `data-t3-theme-cycle`, `data-t3-theme-seg`
 
 `data-t3-preload-fallback="true"` は初期同期 fallback 描画への明示的 opt-in である。指定がなければ suite registry の取得を待つ。

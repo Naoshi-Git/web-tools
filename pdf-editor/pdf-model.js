@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 解析・書き出しモデル v3.2.0 */
+/* PDF 注釈エディター 解析・書き出しモデル v3.3.0 */
 /*
  * ページの content stream を「単独で再現できる描画部品（leaf）」の列へ分解し、
  * 重なりの規則だけでオブジェクトにまとめ、編集後に同じ形で書き戻す。DOM と pdf.js には依存しない。
@@ -545,8 +545,7 @@
   }
   const pathOps = (segs) => segs.map((s) => s[0] === 'Z' ? 'h' : s.slice(1).map(num).join(' ') + ' ' + { M: 'm', L: 'l', C: 'c' }[s[0]]).join('\n');
 
-  function colorOps(c, stroke, sink, recolor) {
-    if (recolor && c.css !== WHITE) return cssRgb(recolor).map(num).join(' ') + (stroke ? ' RG' : ' rg');
+  function colorOps(c, sink) {
     return c.ops.map((o) => {
       if (o.cs) return '/' + sink.use('ColorSpace', o.cs, o.raw) + ' ' + o.op;
       if (o.pat) return o.s + ' /' + sink.use('Pattern', o.pat, o.raw) + ' ' + o.op;
@@ -575,9 +574,9 @@
     if (leaf.kind === 'image' && st.cms.length) st.cms.forEach((c) => { if (!isIdentity(c)) out.push(mat(c) + ' cm'); });
     else if (!isIdentity(st.ctm)) out.push(mat(st.ctm) + ' cm');
     const isText = leaf.kind === 'text' || leaf.kind === 'ntext';
-    if (leaf.kind === 'path' ? leaf.fill : true) out.push(colorOps(st.fill, false, sink, leaf.recolor));
+    if (leaf.kind === 'path' ? leaf.fill : true) out.push(colorOps(st.fill, sink));
     if (leaf.kind === 'path' ? leaf.stroke : isText && st.Tr > 0) {
-      out.push(colorOps(st.stroke, true, sink, leaf.recolor));
+      out.push(colorOps(st.stroke, sink));
       const k = leaf.kind === 'path' ? lineScale(leaf) : 1;
       out.push(num(st.lw * k) + ' w');
       if (st.J) out.push(st.J + ' J');
@@ -1137,9 +1136,14 @@
     }
     return segs;
   }
-  /** shape: {type, pts:[[x,y],...], css, lw, dash} */
+  /** 透明度。元の指定（合成方法やマスク）は残し、値だけを上書きする。{ ca: 塗り, CA: 線 } */
+  function withAlpha(st, alpha) {
+    const now = { ca: st.fa, CA: st.sa, ...alpha };
+    return { ...st, fa: now.ca, sa: now.CA, gs: st.gs.filter((g) => g.name !== 'alpha').concat({ name: 'alpha', make: now }) };
+  }
+  /** shape: {type, pts:[[x,y],...], css（線の色。null なら線なし）, lw, dash, fill（塗りの色）, alpha: { ca, CA }} */
   function shapeLeaf(shape, prev) {
-    const { type, pts, css, lw, dash } = shape;
+    const { type, pts, lw, dash } = shape, css = shape.css || shape.fill;
     const [p, q] = [pts[0], pts[pts.length - 1]];
     let segs, st = plainState(css, lw);
     if (type === 'line' && dash === 'wavy') segs = wavySegs(p, q, lw);
@@ -1177,7 +1181,9 @@
       if (type === 'marker') st = plainState(css, lw, { sa: 0.35, bm: 'Multiply', gs: [{ name: 'gs', make: { CA: 0.35, BM: 'Multiply' } }] });
     }
     if (dash && DASHES[dash] && type !== 'marker') st = dashState(st, dash);
-    return { id: prev ? prev.id : ++leafSeq, kind: 'path', st, m: I, order: prev ? prev.order : 1e9 + leafSeq, segs, fill: false, stroke: true, rule: 'nonzero', shape, isNew: true };
+    if (shape.fill) st = { ...st, fill: plainState(shape.fill, 0).fill };
+    if (shape.alpha) st = withAlpha(st, shape.alpha);
+    return { id: prev ? prev.id : ++leafSeq, kind: 'path', st, m: I, order: prev ? prev.order : 1e9 + leafSeq, segs, fill: !!shape.fill, stroke: !!shape.css, rule: 'nonzero', shape, isNew: true };
   }
 
   /** 線種を変えられる部品か。'line'（波線・二重線も選べる）| 'path' | null */
@@ -1207,13 +1213,13 @@
     if (obj.leaves.length === 1 && lineKind(obj) === 'seg') {
       const l = obj.leaves[0];
       if (l.shape) return { ...obj, _box: undefined, leaves: [shapeLeaf({ ...l.shape, dash }, l)] };
-      const css = l.recolor || l.st.stroke.css || '#d32f2f';
+      const css = l.st.stroke.css || '#d32f2f';
       return { ...obj, _box: undefined, leaves: [shapeLeaf({ type: 'line', pts: segEnds(obj), css, lw: l.st.lw * scaleOf(l.st.ctm), dash }, l)] };
     }
     const span = lineSpan(obj), b = span.box, l = span.main[0], h = span.axis === 'h';
     const t = l.shape ? l.shape.lw : l.stroke ? l.st.lw * scaleOf(l.st.ctm) : Math.min(1.6, (h ? b[3] - b[1] : b[2] - b[0]));
     const mid = h ? (b[1] + b[3]) / 2 : (b[0] + b[2]) / 2;
-    const line = shapeLeaf({ type: 'line', pts: h ? [[b[0], mid], [b[2], mid]] : [[mid, b[1]], [mid, b[3]]], css: l.recolor || mainColor(l) || '#d32f2f', lw: Math.max(0.5, t), dash }, l);
+    const line = shapeLeaf({ type: 'line', pts: h ? [[b[0], mid], [b[2], mid]] : [[mid, b[1]], [mid, b[3]]], css: mainColor(l) || '#d32f2f', lw: Math.max(0.5, t), dash }, l);
     return { ...obj, _box: undefined, leaves: [line].concat(span.riders) };
   }
 
@@ -1246,10 +1252,6 @@
     return makeObj(c.leaves.map((l) => ({ ...l, id: ++leafSeq, order: 1e9 + leafSeq, isNew: true, annot: undefined, from: undefined })));
   }
 
-  const recolorObj = (obj, css) => ({
-    ...obj,
-    leaves: obj.leaves.map((l) => l.shape ? shapeLeaf({ ...l.shape, css }, l) : { ...l, recolor: css })
-  });
   const setWidthObj = (obj, lw) => ({
     ...obj, _box: undefined,
     leaves: obj.leaves.map((l) => l.shape ? shapeLeaf({ ...l.shape, lw }, l)
@@ -1262,7 +1264,7 @@
     for (const w of leaves) {
       const l = now.get(w.id);
       if (!l) { if (leafBox(w)) return null; continue; }
-      if (l.st !== w.st || l.segs !== w.segs || l.show !== w.show || l.recolor || l.kind !== w.kind || l.order !== w.order) return null;
+      if (l.st !== w.st || l.segs !== w.segs || l.show !== w.show || l.fill !== w.fill || l.stroke !== w.stroke || l.kind !== w.kind || l.order !== w.order) return null;
       if (l.m[0] !== 1 || l.m[1] !== 0 || l.m[2] !== 0 || l.m[3] !== 1) return null;
       if (t && Math.hypot(l.m[4] - t[0], l.m[5] - t[1]) > 1e-6) return null;
       t = t || [l.m[4], l.m[5]];
@@ -1526,8 +1528,10 @@
   global.PdfEditModel = {
     I, WHITE, mul, inv, apply, scaleOf, isIdentity, transformBox, unionBox, area, contains, bboxOfPoints,
     stringBytes, parsePage, buildObjects, groupLeaves, makeObj, rawBox, leafBox, objBox, fullCtm, lineScale,
-    segsD, mapSegs, flatten, transformObj, moveShape, lineKind, lineSpan, segEnds, setSegEnds, stretchLine, shapeLeaf, cloneObj, recolorObj, setWidthObj,
+    segsD, mapSegs, flatten, transformObj, moveShape, lineKind, lineSpan, segEnds, setSegEnds, stretchLine, shapeLeaf, cloneObj, setWidthObj,
     bakePath, thinH, isContainer, mainColor, canDash, setDashObj, dashOf, imageLeaf, textState, reorder, INITIAL,
-    savePdf, buildWorkPdf, lostComments, coveredAnnots, fontInfo, plainState, deref, dictGet, nameOf, nextLeafId: () => ++leafSeq
+    savePdf, buildWorkPdf, lostComments, coveredAnnots, fontInfo, plainState, withAlpha, deref, dictGet, nameOf, nextLeafId: () => ++leafSeq,
+    /** 復元した部品の番号と重ならないように、次の番号を進める */
+    skipLeafIds: (n) => { leafSeq = Math.max(leafSeq, n); }
   };
 })(typeof window !== 'undefined' ? window : globalThis);

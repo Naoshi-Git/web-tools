@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 文字の編集画面 v3.2.0 */
+/* PDF 注釈エディター 文字の入力欄（紙面の下に浮かべ、打った結果を紙面に映す） v3.3.0 */
 /* 編集欄の中身は「行 → 文字と書式」の配列（rows）で扱い、書式の操作は rows を直してから描き直す。 */
 (() => {
   'use strict';
@@ -252,7 +252,7 @@
       return [end, end];
     });
   }
-  const HELP = { new: '改行した位置で行が分かれます。追加したあと、右端のつまみで折り返す幅を変えられます。', edit: '直した部分だけを組み直し、ほかの文字は元の位置と書体のまま残します。' };
+  const HELP = { new: '改行した位置で行が分かれます', edit: '直した文字だけを組み直します' };
   /** 元のフォントにない字があれば、どの書体で補うかを知らせる */
   function hint(rows) {
     const need = new Map();
@@ -262,12 +262,13 @@
       if (miss.length) { const f = T.FAMILY[T.familyOf(l)].label; need.set(f, new Set([...(need.get(f) || []), ...miss])); }
     }
     ui.note.classList.toggle('is-swap', need.size > 0);
-    ui.note.textContent = need.size ? [...need].map(([f, s]) => `「${[...s].slice(0, 12).join('')}${s.size > 12 ? '…' : ''}」は元のフォントにないため、${f}で補います。`).join(' ') + '補う書体は「表示と編集の設定」で選べます。' : HELP[job.type];
+    ui.note.textContent = need.size ? [...need].map(([f, s]) => `「${[...s].slice(0, 12).join('')}${s.size > 12 ? '…' : ''}」は元のフォントにないため、${f}で補います`).join('、') : HELP[job.type];
   }
   function sync() {
     const { rows, marks } = parse(), sel = getSel(marks);
     saved = sel;
     hint(rows);
+    look(rows);
     const st = styleAtCaret(rows, sel);
     form.querySelectorAll('[data-rt]').forEach((b) => b.setAttribute('aria-pressed', String(!!st[b.dataset.rt])));
     ui.font.value = st.f;
@@ -304,7 +305,8 @@
   document.addEventListener('selectionchange', () => { if (dlg.open && !composing && area.contains(document.getSelection().anchorNode)) sync(); });
   form.addEventListener('keydown', (e) => {
     const cmd = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-    if (cmd && k === 'enter') { e.preventDefault(); form.requestSubmit(); return; }
+    if (cmd && (k === 'enter' || k === 's')) { e.preventDefault(); form.requestSubmit(); return; }
+    if (k === 'escape' && !e.isComposing && !composing) { e.preventDefault(); if (ui.swatch.hidden) dlg.close(); else ui.swatch.hidden = true; return; }
     if (e.target !== area || !cmd || e.isComposing) return;
     const run = (fn) => { e.preventDefault(); fn(); };
     if (k === 'b' || k === 'i' || k === 'u') run(() => toggle(k));
@@ -379,7 +381,10 @@
     ui.wrapRow.hidden = !flows;
     ui.wrap.checked = flows;
     ui.title.textContent = isNew ? '文字を追加' : '文字を編集';
-    dlg.showModal();
+    document.body.classList.add('pe-composing');
+    REST.forEach((x) => { x.inert = true; });
+    dlg.show();
+    fitScale(rows);
     render(rows, [[rows.length - 1, rows[rows.length - 1].length], [rows.length - 1, rows[rows.length - 1].length]]);
     area.focus();
     history = []; at = -1;
@@ -387,7 +392,66 @@
     job.first = JSON.stringify(rows.map((r) => r.map((c) => [c.u, c.st])));
     sync();
     if (!isNew) loadFaces();
+    place();
   }
+  /** 紙面の 1 行が、入力欄でもできるだけ 1 行に収まる大きさにする */
+  function fitScale(rows) {
+    if (PE.coarse()) return;
+    const c = document.createElement('canvas').getContext('2d');
+    const wide = Math.max(...rows.map((r) => r.reduce((w, x) => { c.font = `${x.st.b ? 700 : 400} ${x.st.size}px sans-serif`; return w + c.measureText(x.u).width; }, 0)));
+    const room = area.clientWidth - 48;
+    if (wide > 0 && room > 0) scale = clamp(room / wide, 13 / base.size, scale);
+  }
+
+  /* ---------- 紙面への下見 ---------- */
+  // 入力欄を開いている間、組んだ結果をその場の紙面に映す。決めるまで文書は変えない
+  const REST = ['pe-open', 'pe-undo', 'pe-redo', 'pe-save', 'pe-unitbar', 'peTabFiles', 'peTabPages', 'peTabLayers', 'peTabParts'].map($);
+  let ghost = null, hid = null, caret = null, timer = 0, turn = 0;
+  function clearLook() {
+    clearTimeout(timer);
+    turn++;
+    if (ghost) ghost.remove();
+    if (hid) hid.style.display = '';
+    if (caret) caret.remove();
+    ghost = hid = caret = null;
+  }
+  function look(rows) { clearTimeout(timer); const my = ++turn, mine = job; timer = setTimeout(() => draw(rows, my, mine), 160); }
+  async function draw(rows, my, mine) {
+    if (composing || !dlg.open) return;
+    const p = app.pages[mine.page];
+    if (mine.type === 'new' && !caret) {
+      caret = document.createElement('i');
+      caret.className = 'pe-caret';
+      Object.assign(caret.style, { left: mine.x / p.w * 100 + '%', top: mine.y / p.h * 100 + '%', height: base.size * 1.3 / p.h * 100 + '%' });
+      p.div.appendChild(caret);
+    }
+    let out = null;
+    T.host.quiet = true;
+    try { out = await make(mine, rows); } catch (_) { /* 打っている途中の字が組めなくても、そのまま続ける */ } finally { T.host.quiet = false; }
+    if (my !== turn || job !== mine || !dlg.open || mine.doc !== app.doc) return;
+    if (ghost) ghost.remove();
+    ghost = null;
+    if (caret) caret.hidden = !!out;
+    if (mine.type === 'edit') { const rec = p.nodes.get(mine.obj.id); hid = rec ? rec.node : null; if (hid) hid.style.display = out ? 'none' : ''; }
+    if (!out) return;
+    ghost = PE.objNode(out);
+    p.layer.appendChild(ghost);
+  }
+  /** 直している場所が入力欄に隠れないように、紙面を送る */
+  function place() {
+    const p = app.pages[job.page], v = PE.el.view, r = p.div.getBoundingClientRect(), box = job.type === 'edit' ? M.transformBox(M.objBox(job.obj), p.D) : [job.x, job.y, job.x, job.y + base.size * 2];
+    const top = r.top + box[1] * app.scale, bottom = r.top + box[3] * app.scale, low = dlg.getBoundingClientRect().top - 24, high = v.getBoundingClientRect().top + 24;
+    if (bottom > low) v.scrollTop += Math.min(bottom - low, Math.max(0, top - high)); else if (top < high) v.scrollTop -= high - top;
+  }
+  // 画面のキーボードに隠れないように持ち上げる
+  const vv = window.visualViewport;
+  const lift = () => { if (dlg.open) { dlg.style.setProperty('--kb', Math.max(0, Math.round(dlg.parentNode.getBoundingClientRect().bottom - vv.height - vv.offsetTop)) + 'px'); place(); } };
+  if (vv) vv.addEventListener('resize', lift);
+  // 紙面を押したら決める。送る・拡大するといった操作はそのまま通す
+  let press = null;
+  PE.el.view.addEventListener('pointerdown', (e) => { if (!dlg.open) return; press = e.isPrimary ? [e.clientX, e.clientY] : null; e.stopPropagation(); if (e.pointerType === 'mouse') e.preventDefault(); }, true);
+  PE.el.view.addEventListener('click', (e) => { if (!dlg.open || !press) return; e.stopPropagation(); if (Math.hypot(e.clientX - press[0], e.clientY - press[1]) < 8) form.requestSubmit(); press = null; }, true);
+  PE.el.view.addEventListener('dblclick', (e) => { if (dlg.open) e.stopPropagation(); }, true);
   /** 元の PDF のフォントを編集欄にも使う。用意ができたら見た目だけ差し替える */
   async function loadFaces() {
     const mine = job;
@@ -403,6 +467,23 @@
     area.querySelectorAll('[data-s]').forEach((s) => { if (styles[s.dataset.s]) Object.assign(s.style, cssOf(styles[s.dataset.s].st)); });
   }
 
+  /** 入力欄の内容から部品を組む。変わらないときは null */
+  async function make(mine, rows) {
+    if (mine.type === 'edit') {
+      if (JSON.stringify(rows.map((r) => r.map((c) => [c.u, c.st]))) === mine.first) return null;
+      const out = await T.applyLines(mine.obj, rows, { wrap: ui.wrap.checked && !ui.wrapRow.hidden ? mine.width : 0 });
+      return out === mine.obj ? null : out;
+    }
+    if (!rows.some((r) => r.some((c) => c.u.trim()))) return null;
+    const p = mine.doc.pages[mine.page], obj = await T.compose(rows, { frame: ui.frame.value, color: rows.flat()[0].st.color });
+    // 組んだ文字は左上が原点。回転したページでも画面で水平になる向きで置く
+    const s = M.scaleOf(p.Di) || 1, [a, b, c, d] = p.Di, o = M.apply(p.Di, mine.x, mine.y);
+    const W = [a / s, b / s, -c / s, -d / s, o[0], o[1]];
+    return Math.abs(W[0] - 1) < 1e-9 && Math.abs(W[3] - 1) < 1e-9 ? M.moveShape(obj, o[0], o[1]) : M.transformObj(obj, W);
+  }
+  ui.frame.addEventListener('change', () => look(parse().rows));
+  ui.wrap.addEventListener('change', () => look(parse().rows));
+
   const go = form.querySelector('[type="submit"]');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -410,35 +491,26 @@
     if (!mine || mine.busy) return;
     mine.busy = true;
     go.disabled = true;
-    go.textContent = '組んでいます…';
-    // 組み終わるまで画面を閉じない。使えない字があっても、書いた文章を失わない
+    go.classList.add('is-busy');
+    // 組み終わるまで入力欄を閉じない。使えない字があっても、書いた文章を失わない
     const guard = () => { if (job !== mine || !dlg.open) throw Object.assign(new Error(), { name: 'AbortError' }); if (mine.doc !== app.doc || mine.state !== app.state) throw new Error('途中で別の操作があったため、文字の変更を取りやめました'); };
     try {
+      const out = await make(mine, rows);
+      if (!out) { dlg.close(); return; }
+      guard();
+      clearLook();
       if (mine.type === 'edit') {
-        if (JSON.stringify(rows.map((r) => r.map((c) => [c.u, c.st]))) === mine.first) { dlg.close(); return; }
         const was = T.textLines(T.upright(mine.obj).obj).map((l) => l.text), now = rows.map((r) => r.map((c) => c.u).join(''));
-        const out = await T.applyLines(mine.obj, rows, { wrap: ui.wrap.checked && !ui.wrapRow.hidden ? mine.width : 0 });
-        if (out === mine.obj) { dlg.close(); return; }
-        guard();
         if (was.some((t, k) => t !== now[k] && /\d/.test(t + (now[k] || '')))) app.numericEdit = true;
         if (!out.leaves.length || !out.leaves.some((l) => M.leafBox(l))) PE.commit(mine.page, app.state[mine.page].filter((o) => o.id !== mine.obj.id), []);
         else PE.replaceObjs(mine.page, [out]);
-        dlg.close();
-        return;
+      } else {
+        const first = rows.flat()[0].st;
+        PE.savePrefs({ text: { f: first.f, b: !!first.b, size: first.size } });
+        PE.addObjs(mine.page, [out]);
+        app.tool = 'select';
+        PE.setTool('select');
       }
-      if (!rows.some((r) => r.some((c) => c.u.trim()))) { dlg.close(); return; }
-      const p = app.pages[mine.page];
-      const obj = await T.compose(rows, { frame: ui.frame.value, color: rows.flat()[0].st.color });
-      guard();
-      // 組んだ文字は左上が原点。回転したページでも画面で水平になる向きで置く
-      const s = M.scaleOf(p.Di) || 1, [a, b, c, d] = p.Di, o = M.apply(p.Di, mine.x, mine.y);
-      const W = [a / s, b / s, -c / s, -d / s, o[0], o[1]];
-      const placed = Math.abs(W[0] - 1) < 1e-9 && Math.abs(W[3] - 1) < 1e-9 ? M.moveShape(obj, o[0], o[1]) : M.transformObj(obj, W);
-      const first = rows.flat()[0].st;
-      PE.savePrefs({ text: { f: first.f, b: !!first.b, size: first.size } });
-      PE.addObjs(mine.page, [placed]);
-      app.tool = 'select';
-      PE.setTool('select');
       dlg.close();
     } catch (err) {
       if (err.name === 'AbortError') return;
@@ -446,10 +518,16 @@
       toast(err.message && /[ぁ-ん]/.test(err.message) ? err.message : '文字を組めませんでした', 'error', 6000);
     } finally {
       mine.busy = false;
-      if (job === mine) { go.disabled = false; go.textContent = '反映する'; }
+      if (job === mine) { go.disabled = false; go.classList.remove('is-busy'); }
     }
   });
-  dlg.addEventListener('close', () => { ui.swatch.hidden = true; });
+  dlg.addEventListener('close', () => {
+    ui.swatch.hidden = true;
+    clearLook();
+    document.body.classList.remove('pe-composing');
+    REST.forEach((x) => { x.inert = false; });
+    PE.el.view.focus({ preventScroll: true });
+  });
 
   window.PdfRichEditor = { open, parse, toggle };
 })();
