@@ -1,5 +1,5 @@
 /**
- * N-in-1 PDF Obsidian-Inspired Explorer Tree Renderer (v3.0.0)
+ * N-in-1 PDF Obsidian-Inspired Explorer Tree Renderer (v3.1.0)
  * - In N-up mode (slotsPerSheet >= 2): 3-level hierarchy (PDF > Sheet > Page)
  * - In 1-up mode (slotsPerSheet === 1): Flat 2-level hierarchy (PDF > Page)
  * - Supports cross-PDF page drag-and-drop with source-origin pills

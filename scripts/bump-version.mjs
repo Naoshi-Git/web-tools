@@ -25,6 +25,7 @@ fs.writeFileSync(appsPath, JSON.stringify(apps, null, 2) + '\n');
 const htmlFiles = [
   'index.html',
   ...walk(path.join(root, 'n-in-1-pdf')).filter((file) => file.endsWith('.html')).map((file) => path.relative(root, file)),
+  'pdf-editor/index.html',
   'tiff-annotator/index.html'
 ].filter((rel) => fs.existsSync(path.join(root, rel)));
 for (const rel of htmlFiles) {
@@ -45,7 +46,7 @@ for (const rel of ['shared/t3-ui.js', 'shared/t3-ui.css', 'shared/t3-boot.js']) 
   fs.writeFileSync(file, text);
 }
 
-const sourceDirs = ['n-in-1-pdf', 'tiff-annotator', 'shared'];
+const sourceDirs = ['n-in-1-pdf', 'pdf-editor', 'tiff-annotator', 'shared'];
 for (const rel of sourceDirs.flatMap((dir) => walk(path.join(root, dir)))) {
   if (!/\.(?:js|css)$/.test(rel) || ['shared/t3-ui.js', 'shared/t3-ui.css', 'shared/t3-boot.js'].includes(path.relative(root, rel))) continue;
   let text = fs.readFileSync(rel, 'utf8');
