@@ -268,7 +268,7 @@
       if (total + size > limit) { left++; continue; }
       total += size;
       if (!d.sha) d.sha = await sha(await PE.units.rawBytes(d));
-      if (!saved.has(d.sha)) { await db('readwrite', (s) => s.put({ id: d.sha, blob: new Blob([d.bytes || d.file]), size, used: Date.now() }), 'files'); saved.set(d.sha, 1); }
+      if (!saved.has(d.sha)) { const bytes = await PE.units.rawBytes(d); await db('readwrite', (s) => s.put({ id: d.sha, bytes, size, used: Date.now() }), 'files'); saved.set(d.sha, 1); }
       const flags = d.hidden ? flagsOf(d) : '', key = [d.name, d.sections, d.marks, d.role, !!d.unsaved];
       const same = d.kept && d.kept.state === d.state && d.kept.flags === flags && d.kept.key && key.every((v, k) => v === d.kept.key[k]);
       if (!same) {
@@ -311,7 +311,7 @@
   let stats = null;
 
   /* ---------- 復元 ---------- */
-  async function fileOf(id) { const f = await db('readonly', (s) => s.get(id), 'files'); return f ? new Uint8Array(await f.blob.arrayBuffer()) : null; }
+  async function fileOf(id) { const f = await db('readonly', (s) => s.get(id), 'files'); return f ? f.bytes : null; }
   /** 保管した記録から文書を作る。編集は、その文書を表示するときに戻す */
   async function revive(w) {
     const bytes = await fileOf(w.sha);
