@@ -184,6 +184,24 @@ else {
 }
 if (boot.includes('FALLBACK_REGISTRY')) fail('t3-boot.js must remain a minimal head initializer');
 
+// タブ・ホーム画面・リンクプレビューのアイコンは、すべて shared/icons の現行デザインを指す
+if (fs.existsSync(path.join(root, 'favicon.png'))) fail('legacy favicon.png must not come back');
+for (const rel of htmlFiles) {
+  const text = read(rel);
+  if (text.includes('favicon.png')) fail(`${rel} references legacy favicon.png`);
+  const refs = {
+    'svg icon': text.match(/<link rel="icon" type="image\/svg\+xml"[^>]* href="([^"]+)"/)?.[1],
+    'png icon': text.match(/<link rel="icon" type="image\/png"[^>]* href="([^"]+)"/)?.[1],
+    'apple-touch-icon': text.match(/<link rel="apple-touch-icon" href="([^"]+)"/)?.[1],
+    'og:image': text.match(/<meta property="og:image" content="https:\/\/naoshi-git\.github\.io\/web-tools\/([^"]+)"/)?.[1]
+  };
+  for (const [kind, ref] of Object.entries(refs)) {
+    if (!ref) { fail(`${rel} missing ${kind}`); continue; }
+    const file = kind === 'og:image' ? path.join(root, ref) : path.resolve(root, path.dirname(rel), ref);
+    if (!file.startsWith(path.join(root, 'shared/icons') + path.sep) || !fs.existsSync(file)) fail(`${rel} has invalid ${kind}: ${ref}`);
+  }
+}
+
 if (failures.length) {
   console.error(`T3 contract verification failed (${failures.length}):`);
   for (const message of failures) console.error(`- ${message}`);
