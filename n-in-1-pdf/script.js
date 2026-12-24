@@ -1,5 +1,5 @@
 /**
- * N-in-1 PDF Layout Generator v3.1.0
+ * N-in-1 PDF Layout Generator v3.2.0
  * - Multi-PDF loading, merging (including 1-up 1-page PDF merge), and PDF-level reordering
  * - Obsidian-inspired 3-level Explorer Tree (PDF > Sheet > Page) via N1ExplorerModel & N1ExplorerUI
  * - In-place hidden/excluded pages, blank page insertion, page duplication, sheet & page reordering
@@ -630,7 +630,6 @@
     try {
       const result = await window.N1PdfShared.readPdfEntries(entries, {
         pdfjsLib: window.pdfjsLib,
-        cdnBase: PDFJS_CDN_BASE,
         isCurrent: () => myLoadToken === loadToken,
         onTask: (task) => { activeTask = task; },
         onStage: (entry, index, total) => setLoadingStage(title, `${entry.name} (${index + 1} / ${total} ファイル)`),

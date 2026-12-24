@@ -1,0 +1,455 @@
+/* PDF 注釈エディター 文字の編集画面 v3.2.0 */
+/* 編集欄の中身は「行 → 文字と書式」の配列（rows）で扱い、書式の操作は rows を直してから描き直す。 */
+(() => {
+  'use strict';
+
+  const M = window.PdfEditModel, T = window.PdfText, PE = window.PdfEditor;
+  const { app, toast, clamp } = PE;
+  const $ = (id) => document.getElementById(id);
+  const dlg = $('pe-text-dialog'), form = $('pe-text-form'), area = $('pe-text-area');
+  const ui = { block: $('pe-rt-block'), font: $('pe-rt-font'), size: $('pe-text-size'), color: $('pe-rt-color'), hl: $('pe-rt-hl'), frame: $('pe-rt-frame'), frameWrap: $('pe-rt-frame-wrap'), swatch: $('pe-rt-swatch'), wrap: $('pe-text-wrap'), wrapRow: $('pe-text-wrap-row'), note: $('pe-text-note'), title: $('pe-text-title') };
+  const HL = ['#fef08a', '#bbf7d0', '#bfdbfe', '#fecaca', '#fed7aa', '#e9d5ff'];
+  const ZW = '\u200b';
+
+  let job = null, scale = 1, styles = [], likes = new Map(), bases = new Map(), faces = new Map(), base = null;
+  let history = [], at = 0, saved = null, composing = false;
+
+  /* ---------- 描画と読み取り ---------- */
+  function cssOf(st) {
+    const b = bases.get(st.src);
+    const own = st.f === 'orig' && b && !!b.b === !!st.b;
+    const like = likes.get(st.src);
+    const fam = T.FAMILY[st.f === 'orig' ? (like ? T.familyOf(like) : 'gothic') : st.f].css;
+    const face = own && faces.get(like && like.st.font && String(like.st.font.raw));
+    const css = {
+      fontFamily: (face ? `"${face}", ` : '') + fam, fontWeight: st.b ? '700' : '400', fontStyle: st.i && !(own && b.i && face) ? 'italic' : 'normal',
+      fontSize: clamp(st.size * scale, 9, 60) + 'px', color: st.color === M.WHITE ? '#ffffff' : st.color,
+      textDecoration: [st.u && 'underline', st.s && 'line-through'].filter(Boolean).join(' ') || 'none',
+      backgroundColor: st.hl || (st.color === M.WHITE ? '#71717a' : 'transparent')
+    };
+    return css;
+  }
+  function styleId(st) {
+    const key = JSON.stringify(st);
+    let k = styles.findIndex((s) => s.key === key);
+    if (k < 0) k = styles.push({ key, st: { ...st } }) - 1;
+    return k;
+  }
+  function spanOf(text, st) {
+    const s = document.createElement('span');
+    s.dataset.s = styleId(st);
+    Object.assign(s.style, cssOf(st));
+    s.textContent = text;
+    return s;
+  }
+  function render(rows, sel) {
+    const divs = rows.map((row) => {
+      const d = document.createElement('div');
+      let run = null, id = -1;
+      for (const c of row) {
+        const k = styleId(c.st);
+        if (k !== id) { run = spanOf('', c.st); id = k; d.appendChild(run); }
+        run.textContent += c.u;
+      }
+      if (!row.length) { const s = spanOf('', row.st || base); s.appendChild(document.createElement('br')); d.appendChild(s); }
+      return d;
+    });
+    area.replaceChildren(...(divs.length ? divs : [document.createElement('div')]));
+    if (sel) setSel(sel);
+  }
+  /** DOM から rows を読む。marks は文字ノードと行・桁の対応 */
+  function parse() {
+    const rows = [], marks = [];
+    let row = null, last = base;
+    const open = () => { row = []; rows.push(row); };
+    const styleAt = (n) => { const s = n.parentElement && n.parentElement.closest('[data-s]'); return s && area.contains(s) && styles[s.dataset.s] ? styles[s.dataset.s].st : last; };
+    const walk = (n) => {
+      if (n.nodeType === 3) {
+        if (!row) open();
+        const st = styleAt(n), mark = { node: n, row: rows.length - 1, col: row.length, map: [] };
+        marks.push(mark);
+        for (const ch of n.data) {
+          mark.map.push([rows.length - 1, row.length]);
+          if (ch.length > 1) mark.map.push([rows.length - 1, row.length]);
+          if (ch === ZW || ch === '\r' || ch === '\ufeff') continue;
+          if (ch === '\n') { open(); continue; }
+          row.push({ u: ch === '\u00a0' || ch === '\t' ? ' ' : ch, st });
+          last = st;
+        }
+        if (!row.length) row.st = st;
+        mark.end = [rows.length - 1, row.length];
+        return;
+      }
+      if (n.nodeName === 'BR') {
+        if (!row) open();
+        if (!row.length) row.st = styleAt(n);
+        marks.push({ node: n, row: rows.length - 1, col: row.length, map: [], end: [rows.length - 1, row.length] });
+        // 行末の br は見かけだけのもの
+        let e = n;
+        while (e !== area && !e.nextSibling && !/^(DIV|P)$/.test(e.parentNode.nodeName)) e = e.parentNode;
+        if (e.nextSibling && e.parentNode !== area) open();
+        else if (e.parentNode === area) row = null;
+        return;
+      }
+      const block = /^(DIV|P|LI)$/.test(n.nodeName) && n !== area;
+      if (block) { row = null; open(); }
+      n.childNodes.forEach(walk);
+      if (block) row = null;
+    };
+    walk(area);
+    if (!rows.length) rows.push([]);
+    return { rows, marks };
+  }
+  function point(marks, node, offset) {
+    if (node.nodeType !== 3) {
+      const child = node.childNodes[offset];
+      const m = child && marks.find((x) => child === x.node || child.contains(x.node));
+      if (m) return [m.row, m.col];
+      const inside = marks.filter((x) => node.contains(x.node) || node === x.node);
+      return inside.length ? inside[inside.length - 1].end : [0, 0];
+    }
+    const m = marks.find((x) => x.node === node);
+    return !m ? [0, 0] : m.map[offset] || m.end;
+  }
+  const before = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]);
+  function getSel(marks) {
+    const s = document.getSelection();
+    if (!s.rangeCount || !area.contains(s.anchorNode)) return saved || [[0, 0], [0, 0]];
+    const r = s.getRangeAt(0);
+    const a = point(marks, r.startContainer, r.startOffset), b = point(marks, r.endContainer, r.endOffset);
+    return before(a, b) ? [a, b] : [b, a];
+  }
+  function setSel([a, b]) {
+    const { marks } = parse();
+    const find = ([row, col]) => {
+      let best = null;
+      for (const m of marks) {
+        if (m.row !== row) continue;
+        const n = m.map.findIndex((x) => x[1] === col);
+        if (n >= 0 && m.node.nodeType === 3) return [m.node, n];
+        if (m.end[1] === col) best = m.node.nodeType === 3 ? [m.node, m.node.data.length] : [m.node.parentNode, 0];
+      }
+      return best || [area, area.childNodes.length];
+    };
+    const r = document.createRange();
+    r.setStart(...find(a));
+    r.setEnd(...find(b));
+    const s = document.getSelection();
+    s.removeAllRanges();
+    s.addRange(r);
+    saved = [a, b];
+  }
+
+  /* ---------- 操作 ---------- */
+  const copy = (rows) => rows.map((r) => Object.assign(r.map((c) => ({ u: c.u, st: { ...c.st } })), { st: r.st }));
+  let lastPush = 0;
+  function push(rows, sel, merge) {
+    const now = Date.now();
+    if (merge && at === history.length - 1 && now - lastPush < 500 && history.length > 1) history[at] = { rows: copy(rows), sel };
+    else { history = history.slice(0, at + 1).concat({ rows: copy(rows), sel }); at = history.length - 1; }
+    lastPush = now;
+  }
+  function step(d) {
+    if (!history[at + d]) return;
+    at += d;
+    lastPush = 0;
+    render(copy(history[at].rows), history[at].sel);
+    sync();
+  }
+  function change(fn) {
+    const { rows, marks } = parse();
+    const sel = getSel(marks);
+    const next = fn(rows, sel) || sel;
+    area.focus();
+    render(rows, next);
+    lastPush = 0;
+    push(rows, next);
+    sync();
+  }
+  const eachIn = (rows, [a, b], fn) => rows.forEach((r, y) => r.forEach((c, x) => { if (before(a, [y, x]) && !before(b, [y, x])) fn(c, r, x); }));
+  function styleAtCaret(rows, [a, b]) {
+    const same = a[0] === b[0] && a[1] === b[1];
+    const r = rows[a[0]] || [];
+    const c = same ? r[a[1] - 1] || r[a[1]] : r[a[1]] || r[a[1] - 1];
+    return (c && c.st) || r.st || base;
+  }
+  /** 選んだ文字に書式を当てる。選択がなければ、次に打つ文字から効かせる */
+  function setStyle(patch) {
+    const { rows, marks } = parse(), sel = getSel(marks), cur = styleAtCaret(rows, sel);
+    const make = (st) => ({ ...st, ...(typeof patch === 'function' ? patch(st, cur) : patch) });
+    if (sel[0][0] === sel[1][0] && sel[0][1] === sel[1][1]) {
+      area.focus();
+      setSel(sel);
+      const s = document.getSelection(), r = s.getRangeAt(0), span = spanOf(ZW, make(cur));
+      if (rows.length === 1 && !rows[0].length) base = make(cur);
+      // 今いる span を分けて、間に新しい書式の span を差し込む
+      const host = r.startContainer.nodeType === 3 ? r.startContainer.parentElement : r.startContainer;
+      if (host.dataset && host.dataset.s !== undefined) {
+        const tail = document.createRange();
+        tail.setStart(r.startContainer, r.startOffset);
+        tail.setEndAfter(host);
+        const rest = tail.extractContents();
+        host.after(span, ...[...rest.childNodes].filter((n) => n.textContent));
+        if (!host.textContent) host.remove();
+      } else r.insertNode(span);
+      const n = document.createRange();
+      n.setStart(span.firstChild, 1);
+      n.collapse(true);
+      s.removeAllRanges();
+      s.addRange(n);
+      sync();
+      return;
+    }
+    change((rs, sl) => { eachIn(rs, sl, (c) => { c.st = make(c.st); }); });
+  }
+  const toggle = (k) => {
+    const { rows, marks } = parse(), sel = getSel(marks);
+    let all = true, any = false;
+    eachIn(rows, sel, (c) => { any = true; if (!c.st[k]) all = false; });
+    const on = any ? !all : !styleAtCaret(rows, sel)[k];
+    setStyle({ [k]: on ? true : undefined });
+  };
+  const PREFIX = /^(?:[・□☐]\s?|\d+[.．]\s?)/;
+  function setBlock(kind) {
+    change((rows, sel) => {
+      let n = 0;
+      for (let y = sel[0][0]; y <= Math.min(sel[1][0], rows.length - 1); y++) {
+        const r = rows[y];
+        const head = (PREFIX.exec(r.map((c) => c.u).join('')) || [''])[0].length;
+        r.splice(0, head);
+        const st = r.length ? r[0].st : r.st || base;
+        const size = { h1: 1.6, h2: 1.35, h3: 1.15 }[kind];
+        r.forEach((c) => { c.st = { ...c.st, size: +(base.size * (size || 1)).toFixed(1), b: size ? true : base.b }; });
+        const mark = { ul: '・', ol: `${++n}. `, todo: '□ ' }[kind] || '';
+        r.unshift(...[...mark].map((u) => ({ u, st: { ...st, size: base.size, b: base.b, u: undefined, s: undefined, hl: undefined } })));
+        if (!r.length) r.st = { ...st, size: +(base.size * (size || 1)).toFixed(1), b: size ? true : base.b };
+      }
+      const y = Math.min(sel[1][0], rows.length - 1);
+      return [[y, rows[y].length], [y, rows[y].length]];
+    });
+  }
+  /** 白抜き見出しと本文をまたいで選んでいるとき、置き換える文字に使う書式（本文でいちばん多いもの） */
+  function bodyStyle(rows, sel) {
+    const n = new Map();
+    let white = false;
+    eachIn(rows, sel, (c) => { if (c.st.color === M.WHITE) white = true; else n.set(c.st, (n.get(c.st) || 0) + 1); });
+    return white && n.size ? [...n].sort((x, y) => y[1] - x[1])[0][0] : null;
+  }
+  let retype = null;
+  function beforeType() {
+    const { rows, marks } = parse(), sel = getSel(marks), st = bodyStyle(rows, sel);
+    retype = st && { from: sel[0], st };
+  }
+  function insertText(text) {
+    change((rows, sel) => {
+      const st = bodyStyle(rows, sel) || styleAtCaret(rows, sel), [a, b] = sel;
+      const tail = rows[b[0]].slice(b[1]), head = rows[a[0]].slice(0, a[1]);
+      const parts = text.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').split('\n').map((t) => [...t].map((u) => ({ u, st: { ...st } })));
+      const end = [a[0] + parts.length - 1, (parts.length === 1 ? head.length : 0) + parts[parts.length - 1].length];
+      parts[0] = head.concat(parts[0]);
+      parts[parts.length - 1] = parts[parts.length - 1].concat(tail);
+      rows.splice(a[0], b[0] - a[0] + 1, ...parts);
+      return [end, end];
+    });
+  }
+  const HELP = { new: '改行した位置で行が分かれます。追加したあと、右端のつまみで折り返す幅を変えられます。', edit: '直した部分だけを組み直し、ほかの文字は元の位置と書体のまま残します。' };
+  /** 元のフォントにない字があれば、どの書体で補うかを知らせる */
+  function hint(rows) {
+    const need = new Map();
+    for (const [id, l] of likes) {
+      if (l.kind !== 'text') continue;
+      const miss = T.missingChars(l, rows.flat().filter((c) => c.st.src === id && c.st.f === 'orig' && !!c.st.b === !!bases.get(id).b).map((c) => c.u).join(''));
+      if (miss.length) { const f = T.FAMILY[T.familyOf(l)].label; need.set(f, new Set([...(need.get(f) || []), ...miss])); }
+    }
+    ui.note.classList.toggle('is-swap', need.size > 0);
+    ui.note.textContent = need.size ? [...need].map(([f, s]) => `「${[...s].slice(0, 12).join('')}${s.size > 12 ? '…' : ''}」は元のフォントにないため、${f}で補います。`).join(' ') + '補う書体は「表示と編集の設定」で選べます。' : HELP[job.type];
+  }
+  function sync() {
+    const { rows, marks } = parse(), sel = getSel(marks);
+    saved = sel;
+    hint(rows);
+    const st = styleAtCaret(rows, sel);
+    form.querySelectorAll('[data-rt]').forEach((b) => b.setAttribute('aria-pressed', String(!!st[b.dataset.rt])));
+    ui.font.value = st.f;
+    if (document.activeElement !== ui.size) ui.size.value = +(+st.size).toFixed(1);
+    ui.color.style.setProperty('--c', st.color);
+    ui.hl.style.setProperty('--c', st.hl || 'transparent');
+    const r = rows[sel[0][0]] || [], head = r.map((c) => c.u).join(''), k = st.size / base.size;
+    ui.block.value = /^・/.test(head) ? 'ul' : /^[□☐]/.test(head) ? 'todo' : /^\d+[.．]/.test(head) ? 'ol' : st.b && k > 1.5 ? 'h1' : st.b && k > 1.25 ? 'h2' : st.b && k > 1.1 ? 'h3' : 'p';
+  }
+
+  area.addEventListener('compositionstart', () => { composing = true; beforeType(); });
+  area.addEventListener('compositionend', () => { composing = false; note(); });
+  function note() {
+    // すべて消すと編集欄の行の入れ物まで消えることがあるので戻す
+    if (!area.firstElementChild) render([Object.assign([...area.textContent].map((u) => ({ u, st: { ...base } })), { st: base })], [[0, area.textContent.length], [0, area.textContent.length]]);
+    if (retype) {
+      const { from, st } = retype;
+      retype = null;
+      change((rows, sel) => { eachIn(rows, [from, sel[1]], (c) => { c.st = st; }); });
+      return;
+    }
+    const { rows, marks } = parse();
+    push(rows, getSel(marks), true);
+    sync();
+  }
+  area.addEventListener('input', () => { if (!composing) note(); });
+  area.addEventListener('paste', (e) => { e.preventDefault(); insertText(e.clipboardData.getData('text/plain')); });
+  area.addEventListener('drop', (e) => e.preventDefault());
+  area.addEventListener('beforeinput', (e) => {
+    if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') { e.preventDefault(); step(e.inputType === 'historyUndo' ? -1 : 1); }
+    if (/^format/.test(e.inputType)) { e.preventDefault(); const k = { formatBold: 'b', formatItalic: 'i', formatUnderline: 'u', formatStrikeThrough: 's' }[e.inputType]; if (k) toggle(k); }
+    if (e.inputType === 'insertText' && !composing) beforeType();
+  });
+  document.addEventListener('selectionchange', () => { if (dlg.open && !composing && area.contains(document.getSelection().anchorNode)) sync(); });
+  form.addEventListener('keydown', (e) => {
+    const cmd = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+    if (cmd && k === 'enter') { e.preventDefault(); form.requestSubmit(); return; }
+    if (e.target !== area || !cmd || e.isComposing) return;
+    const run = (fn) => { e.preventDefault(); fn(); };
+    if (k === 'b' || k === 'i' || k === 'u') run(() => toggle(k));
+    else if (e.shiftKey && (k === 'x' || k === 's')) run(() => toggle('s'));
+    else if (e.shiftKey && k === 'h') run(() => setStyle((_, cur) => ({ hl: cur.hl ? undefined : HL[0] })));
+    else if (k === 'z') run(() => step(e.shiftKey ? 1 : -1));
+    else if (k === 'y') run(() => step(1));
+  });
+  // ツールバーを押しても、編集欄の選択を失わない
+  $('pe-rt-bar').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+  ui.swatch.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+  form.querySelectorAll('[data-rt]').forEach((b) => b.addEventListener('click', () => toggle(b.dataset.rt)));
+  ui.block.addEventListener('change', () => setBlock(ui.block.value));
+  ui.font.addEventListener('change', () => setStyle({ f: ui.font.value }));
+  ui.size.addEventListener('change', () => { const v = clamp(parseFloat(ui.size.value) || base.size, 3, 200); setStyle({ size: v }); });
+  function openSwatch(kind) {
+    if (!ui.swatch.hidden && ui.swatch.dataset.kind === kind) { ui.swatch.hidden = true; return; }
+    ui.swatch.dataset.kind = kind;
+    const list = kind === 'hl' ? HL : PE.COLORS;
+    ui.swatch.replaceChildren(...list.concat(kind === 'hl' ? [''] : []).map((c) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pe-swatch';
+      b.style.background = c || 'transparent';
+      b.setAttribute('aria-label', c ? `${kind === 'hl' ? 'ハイライト' : '文字色'} ${c}` : 'ハイライトなし');
+      if (!c) b.textContent = '×';
+      b.addEventListener('click', () => { setStyle(kind === 'hl' ? { hl: c || undefined } : { color: c }); ui.swatch.hidden = true; });
+      return b;
+    }));
+    if (kind === 'color') {
+      const i = Object.assign(document.createElement('input'), { type: 'color', value: '#d32f2f', title: 'ほかの色' });
+      i.className = 'pe-color-input';
+      i.setAttribute('aria-label', 'ほかの色');
+      i.addEventListener('change', () => { setStyle({ color: i.value }); ui.swatch.hidden = true; });
+      ui.swatch.appendChild(i);
+    }
+    ui.swatch.hidden = false;
+  }
+  ui.color.addEventListener('click', () => openSwatch('color'));
+  ui.hl.addEventListener('click', () => openSwatch('hl'));
+
+  /* ---------- 開く・反映する ---------- */
+  function open(next) {
+    job = { ...next, state: next.doc.state };
+    const isNew = job.type === 'new';
+    styles = []; likes = new Map(); bases = new Map(); faces = new Map(); saved = null;
+    ui.swatch.hidden = true;
+    ui.frame.value = 'none';
+    let rows;
+    if (isNew) {
+      const t = PE.prefs().text || {};
+      base = { src: 0, f: T.FAMILY[t.f] ? t.f : 'gothic', b: t.b !== false, i: false, color: app.color, size: t.size || 10 };
+      rows = [Object.assign([], { st: base })];
+      scale = clamp(18 / base.size, 1, 2.4);
+    } else {
+      const up = T.upright(job.obj).obj;
+      const lines = T.textLines(up);
+      up.leaves.forEach((l) => { if (l.chars) { likes.set(l.id, l); bases.set(l.id, T.leafStyle(l)); } });
+      rows = lines.map((l) => l.chars.map((c) => ({ u: c.u, st: c.st })));
+      const count = new Map();
+      rows.flat().forEach((c) => count.set(c.st.size, (count.get(c.st.size) || 0) + 1));
+      const size = [...count].sort((a, b) => b[1] - a[1])[0][0];
+      const main = rows.flat().find((c) => c.st.size === size).st;
+      base = { ...main, u: undefined, s: undefined, hl: undefined };
+      scale = 18 / size;
+      const tb = T.textBox(up);
+      job.width = tb[2] - tb[0];
+    }
+    ui.font.querySelector('[value="orig"]').hidden = isNew;
+    ui.frameWrap.hidden = !isNew;
+    const flows = !isNew && rows.length > 1 && T.canReflow(job.obj);
+    ui.wrapRow.hidden = !flows;
+    ui.wrap.checked = flows;
+    ui.title.textContent = isNew ? '文字を追加' : '文字を編集';
+    dlg.showModal();
+    render(rows, [[rows.length - 1, rows[rows.length - 1].length], [rows.length - 1, rows[rows.length - 1].length]]);
+    area.focus();
+    history = []; at = -1;
+    push(rows, saved);
+    job.first = JSON.stringify(rows.map((r) => r.map((c) => [c.u, c.st])));
+    sync();
+    if (!isNew) loadFaces();
+  }
+  /** 元の PDF のフォントを編集欄にも使う。用意ができたら見た目だけ差し替える */
+  async function loadFaces() {
+    const mine = job;
+    for (const l of likes.values()) {
+      if (l.kind !== 'text') continue;
+      const key = String(l.st.font.raw);
+      if (faces.has(key)) continue;
+      faces.set(key, null);
+      const name = await T.originalFace(l);
+      if (job !== mine || !dlg.open) return;
+      if (name) faces.set(key, name);
+    }
+    area.querySelectorAll('[data-s]').forEach((s) => { if (styles[s.dataset.s]) Object.assign(s.style, cssOf(styles[s.dataset.s].st)); });
+  }
+
+  const go = form.querySelector('[type="submit"]');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const mine = job, { rows } = parse();
+    if (!mine || mine.busy) return;
+    mine.busy = true;
+    go.disabled = true;
+    go.textContent = '組んでいます…';
+    // 組み終わるまで画面を閉じない。使えない字があっても、書いた文章を失わない
+    const guard = () => { if (job !== mine || !dlg.open) throw Object.assign(new Error(), { name: 'AbortError' }); if (mine.doc !== app.doc || mine.state !== app.state) throw new Error('途中で別の操作があったため、文字の変更を取りやめました'); };
+    try {
+      if (mine.type === 'edit') {
+        if (JSON.stringify(rows.map((r) => r.map((c) => [c.u, c.st]))) === mine.first) { dlg.close(); return; }
+        const was = T.textLines(T.upright(mine.obj).obj).map((l) => l.text), now = rows.map((r) => r.map((c) => c.u).join(''));
+        const out = await T.applyLines(mine.obj, rows, { wrap: ui.wrap.checked && !ui.wrapRow.hidden ? mine.width : 0 });
+        if (out === mine.obj) { dlg.close(); return; }
+        guard();
+        if (was.some((t, k) => t !== now[k] && /\d/.test(t + (now[k] || '')))) app.numericEdit = true;
+        if (!out.leaves.length || !out.leaves.some((l) => M.leafBox(l))) PE.commit(mine.page, app.state[mine.page].filter((o) => o.id !== mine.obj.id), []);
+        else PE.replaceObjs(mine.page, [out]);
+        dlg.close();
+        return;
+      }
+      if (!rows.some((r) => r.some((c) => c.u.trim()))) { dlg.close(); return; }
+      const p = app.pages[mine.page];
+      const obj = await T.compose(rows, { frame: ui.frame.value, color: rows.flat()[0].st.color });
+      guard();
+      // 組んだ文字は左上が原点。回転したページでも画面で水平になる向きで置く
+      const s = M.scaleOf(p.Di) || 1, [a, b, c, d] = p.Di, o = M.apply(p.Di, mine.x, mine.y);
+      const W = [a / s, b / s, -c / s, -d / s, o[0], o[1]];
+      const placed = Math.abs(W[0] - 1) < 1e-9 && Math.abs(W[3] - 1) < 1e-9 ? M.moveShape(obj, o[0], o[1]) : M.transformObj(obj, W);
+      const first = rows.flat()[0].st;
+      PE.savePrefs({ text: { f: first.f, b: !!first.b, size: first.size } });
+      PE.addObjs(mine.page, [placed]);
+      app.tool = 'select';
+      PE.setTool('select');
+      dlg.close();
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      console.warn(err);
+      toast(err.message && /[ぁ-ん]/.test(err.message) ? err.message : '文字を組めませんでした', 'error', 6000);
+    } finally {
+      mine.busy = false;
+      if (job === mine) { go.disabled = false; go.textContent = '反映する'; }
+    }
+  });
+  dlg.addEventListener('close', () => { ui.swatch.hidden = true; });
+
+  window.PdfRichEditor = { open, parse, toggle };
+})();
