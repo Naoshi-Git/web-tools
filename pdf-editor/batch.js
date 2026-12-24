@@ -73,6 +73,8 @@
           await PE.resolvePage(u.doc, row.k);
           row.hit = pair(u.doc, row.k);
           row.state = u.doc.state[row.k];
+          const a = doc.pages[k], b = u.doc.pages[row.k];
+          row.odd = Math.abs(a.w - b.w) > 1 || Math.abs(a.h - b.h) > 1;
         } catch (e) { console.warn(e); row.why = '開けませんでした'; }
       }
       return out;
@@ -108,7 +110,7 @@
   }
   function draw() {
     list.replaceChildren(...rows.map((r) => {
-      const [text, warn] = describe(r), box = h('input', { type: 'checkbox', checked: r.on, disabled: !r.usable });
+      const [what, warn] = describe(r), text = [what, r.odd && '紙面の大きさが違います'].filter(Boolean).join('・'), box = h('input', { type: 'checkbox', checked: r.on, disabled: !r.usable });
       box.addEventListener('change', () => { r.on = box.checked; count(); });
       return h('label', { class: 'pe-batch-row' + (r.usable ? '' : ' is-off') }, box, h('span', {}, r.u.name), h('small', { class: warn ? 'is-swap' : '' }, text), h('small', {}, r.k >= 0 ? `p.${r.k + 1}` : ''));
     }));
@@ -135,8 +137,16 @@
       if (!portable.get(s).length) throw new Error('この部品は、別の PDF へは写せません');
       o = await fromPortable(portable.get(s));
     }
-    return { ...(M.isIdentity(m) ? o : moveBy(o, m)), added: true };
+    if (!M.isIdentity(m)) o = moveBy(o, m);
+    return { ...(r.odd ? inside(o, doc.pages[r.k]) : o), added: true };
   }
+  /** 大きさの違う紙面では、はみ出した分だけ内側へ寄せる */
+  function inside(o, p) {
+    const b = M.transformBox(M.objBox(o), p.D), dx = PE.clamp(0, -b[0], Math.max(-b[0], p.w - b[2])), dy = PE.clamp(0, -b[1], Math.max(-b[1], p.h - b[3]));
+    return dx || dy ? shift(o, p, dx, dy) : o;
+  }
+  /** 画面で見た向きに動かす */
+  function shift(o, p, dx, dy) { const up = uprightOf(p); return moveBy(o, M.mul(M.mul(up, [1, 0, 0, 1, dx, -dy]), M.inv(up))); }
   async function apply() {
     const mode = op(), picked = rows.filter((r) => r.on), changes = new Map([[src.doc, new Map()]]), portable = new Map();
     if (src.doc.state !== src.state || src.doc.closed || picked.some((r) => r.u.doc.closed || r.u.doc.state[r.k] !== r.state)) throw new Error('調べたあとに内容が変わりました。もう一度開き直してください');
@@ -155,8 +165,7 @@
         } else if (mode === 'format') next = await Paint.paste(hit.o, formats[n]);
         else if (mode === 'move') {
           if (!s.was) continue;
-          const up = uprightOf(r.u.doc.pages[r.k]);
-          next = moveBy(hit.o, M.mul(M.mul(up, [1, 0, 0, 1, s.now.left - s.was.left, -(s.now.top - s.was.top)]), M.inv(up)));
+          next = shift(hit.o, r.u.doc.pages[r.k], s.now.left - s.was.left, s.now.top - s.was.top);
         }
         objs = objs.flatMap((o) => (o !== hit.o ? [o] : next ? [next] : []));
       }

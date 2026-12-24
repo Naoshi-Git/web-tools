@@ -66,7 +66,8 @@
     if (text) el.loadingText.textContent = text;
   }
   // quiet: 文字を打っている最中の下見では、読み込み中の表示を出さず、入力の手を止めない
-  T.host.setLoading = (t) => { if (T.host.quiet) return; if (!busy) setLoading(t); else if (t) el.loadingText.textContent = t; };
+  T.host.quiet = 0;
+  T.host.setLoading = (t) => { if (t && T.host.quiet) return; if (!busy) setLoading(t); else if (t) el.loadingText.textContent = t; };
   /** 途中で文字用フォントなどを読み込んでも、画面を操作可能に戻さずに続ける */
   async function withLoading(text, fn) {
     busy++;
@@ -110,7 +111,7 @@
     if (doc.loaded) return Promise.resolve(doc);
     if (!doc.loading) doc.loading = withLoading('PDF を読み込んでいます…', async () => {
       await nextFrame();
-      await loadDoc(doc).catch((e) => { if (!e.rebuild) throw e; return loadDoc(doc); });
+      await loadDoc(doc).catch(async (e) => { if (!e.rebuild) throw e; await loadDoc(doc); doc.unsaved = true; });   // できあがりの PDF から戻したものは、まだどこにも保存していない
       return doc;
     }).finally(() => { doc.loading = null; });
     return doc.loading;
@@ -719,6 +720,8 @@
     same.forEach(step);
     refreshAll();
     if (same.length) emit('docs');
+    const left = s.batch ? app.docs.filter((d) => d !== app.doc && !same.includes(d) && d[from].some((e) => e.batch === s.batch)).length : 0;
+    if (left) toast(`ほかの ${left} 件は、あとから編集しているため、そのままにしました。それぞれの PDF を開いて${from === 'undo' ? '元に戻して' : 'やり直して'}ください`, 'warn', 6000);
   }
   const undo = () => travel('undo', 'redo');
   const redo = () => travel('redo', 'undo');
@@ -1341,6 +1344,7 @@
     if (json) await hooks.json(json.file);
     if (json && !pdfs.length) return;
     if (list.length && !pdfs.length) { toast('PDF ファイルを選んでください', 'warn'); return; }
+    if (!await window.PdfRichEditor.settle()) return;
     const docs = [];
     for (const { file, handle } of pdfs) {
       // 同じファイルを二重に開くと、上書きしたときに片方の編集が消える

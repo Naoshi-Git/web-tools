@@ -426,8 +426,8 @@
       p.div.appendChild(caret);
     }
     let out = null;
-    T.host.quiet = true;
-    try { out = await make(mine, rows); } catch (_) { /* 打っている途中の字が組めなくても、そのまま続ける */ } finally { T.host.quiet = false; }
+    T.host.quiet++;
+    try { out = await make(mine, rows); } catch (_) { /* 打っている途中の字が組めなくても、そのまま続ける */ } finally { T.host.quiet--; }
     if (my !== turn || job !== mine || !dlg.open || mine.doc !== app.doc) return;
     if (ghost) ghost.remove();
     ghost = null;
@@ -485,11 +485,12 @@
   ui.wrap.addEventListener('change', () => look(parse().rows));
 
   const go = form.querySelector('[type="submit"]');
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  async function commitText() {
     const mine = job, { rows } = parse();
     if (!mine || mine.busy) return;
     mine.busy = true;
+    clearTimeout(timer);                                        // これから始まる下見は、もう要らない
+    turn++;
     go.disabled = true;
     go.classList.add('is-busy');
     // 組み終わるまで入力欄を閉じない。使えない字があっても、書いた文章を失わない
@@ -518,9 +519,17 @@
       toast(err.message && /[ぁ-ん]/.test(err.message) ? err.message : '文字を組めませんでした', 'error', 6000);
     } finally {
       mine.busy = false;
-      if (job === mine) { go.disabled = false; go.classList.remove('is-busy'); }
+      if (job === mine) { go.disabled = false; go.classList.remove('is-busy'); if (dlg.open) look(rows); }
     }
-  });
+  }
+  form.addEventListener('submit', (e) => { e.preventDefault(); commitText(); });
+  /** 別の PDF に移る前に、書きかけの文字を決める。決められなければ false */
+  async function settle() {
+    if (!dlg.open) return true;
+    await commitText();
+    if (dlg.open) toast('先に、書いている文字を決めるか、やめてください', 'warn');
+    return !dlg.open;
+  }
   dlg.addEventListener('close', () => {
     ui.swatch.hidden = true;
     clearLook();
@@ -529,5 +538,5 @@
     PE.el.view.focus({ preventScroll: true });
   });
 
-  window.PdfRichEditor = { open, parse, toggle };
+  window.PdfRichEditor = { open, settle, parse, toggle };
 })();

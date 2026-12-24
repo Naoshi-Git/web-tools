@@ -219,7 +219,7 @@
         if (mode === 'each') out.push({ parts: [{ doc, pages: null }], count: await U.pageCount(doc) });
         else if (mode === 'merge') { if (!out.length) out.push({ parts: [], count: 0 }); out[0].parts.push({ doc, pages: null }); out[0].count += await U.pageCount(doc); } else if (mode === 'unit' || mode === 'slot') {
           await U.pageCount(doc);
-          if (!doc.sections && !doc.probed) { say(`生徒の区切りを調べています… ${doc.name}`); await U.detect(doc); }
+          if (!doc.sections) { say(`生徒の区切りを調べています… ${doc.name}`); await U.detect(doc); }
           for (const u of U.of(doc)) {
             if (mode === 'unit') { out.push({ parts: [{ doc, pages: u.pages }], unit: u, key: u.key, count: u.pages.length }); continue; }
             u.pages.forEach((k, i) => {
@@ -542,17 +542,23 @@
       toast(`${docs.length === 1 ? '1 つにつなげました' : `${docs.length} 件に分けました`}。まだ保存していません`, 'success', 5000);
     } catch (e) { console.warn(e); toast(e.message && /[ぁ-ん]/.test(e.message) ? e.message : '組み替えられませんでした', 'error', 6000); }
   }
+  /** 区切りを調べ終わる前に組み替えると、何人分もが 1 人として固まってしまう */
+  const probe = (docs) => PE.withLoading('生徒の区切りを調べています…', async () => { for (const d of docs) await U.detect(d).catch(() => {}); });
   $('pe-chain').addEventListener('click', async () => {
     const o = { parts: app.docs.map((doc) => ({ doc, pages: null })), name: `${stem(app.docs[0].name)} ほか${app.docs.length - 1}件`, sections: [], marks: [] };
     let at = 0;
     try {
+      await probe(app.docs);
       for (const d of app.docs) { const n = await U.pageCount(d); U.of(d).forEach((u) => o.sections.push({ start: at + u.pages[0], name: u.name, key: u.key })); range(n).forEach((k) => o.marks.push(d.marks ? d.marks[k] : null)); at += n; }
     } catch (_) { toast('読み込めないファイルがあります。閉じてから、もう一度押してください', 'error'); return; }
     if (!o.marks.some(Boolean)) o.marks = null;
     rebuild([o], `開いている ${app.docs.length} 件を 1 つの PDF につなげます。`);
   });
-  $('pe-split').addEventListener('click', () => {
-    const d = app.doc, us = U.of(d), seen = new Map();
+  $('pe-split').addEventListener('click', async () => {
+    const d = app.doc;
+    await probe([d]);
+    if (d !== app.doc) return;
+    const us = U.of(d), seen = new Map();
     rebuild(us.map((u) => {
       const n = (seen.get(u.name) || 0) + 1;
       seen.set(u.name, n);

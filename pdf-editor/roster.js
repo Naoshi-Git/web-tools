@@ -125,7 +125,12 @@
   /** 別の PDF の中で、同じ生徒にあたる区分。QR の番号、名前の順に照らす */
   function match(u, list) {
     const id = u.key && idOf(u.key);
-    return (id && list.find((v) => v.key && idOf(v.key) === id)) || list.find((v) => v.name === u.name) || null;
+    return (id && list.find((v) => v.key && idOf(v.key) === id)) || sameName(list, u) || null;
+  }
+  /** 同じ名前の生徒が 2 人以上いるときは、並び順で対応させる */
+  function sameName(list, u) {
+    const hits = list.filter((v) => v.name === u.name);
+    return hits[hits.length > 1 ? Math.max(0, units(u.doc).filter((v) => v.name === u.name).findIndex((v) => v.at === u.at)) : 0] || hits[0];
   }
   function setSections(doc, sections, marks = doc.marks) {
     doc.sections = sections;
@@ -137,6 +142,7 @@
   /** 開いた PDF の区切りを調べる。QR のない PDF は最初の数ページだけを見て終える */
   const looking = new Map();
   function detect(doc, { force = false, tick } = {}) {
+    if (looking.has(doc)) return looking.get(doc);
     if (!force && (doc.sections || doc.probed)) return Promise.resolve();
     if (!looking.has(doc)) looking.set(doc, look(doc, force, tick).finally(() => looking.delete(doc)));
     return looking.get(doc);
@@ -361,7 +367,7 @@
   $('pe-units-form').addEventListener('submit', (e) => {
     e.preventDefault();
     if (found && found.doc === target) target.codes = { state: target.initial, pages: found.codes };
-    target.probed = true;
+    target.probed = target.hand = true;                          // hand: 手で決めた区切り。編集がなくても残しておく
     setSections(target, rows.map((r) => ({ start: r.start, name: r.name.trim(), key: r.key })), found && found.doc === target ? found.marks : target.marks);
     found = null;
     dlg.close();
@@ -369,5 +375,5 @@
   dlg.addEventListener('close', () => { found = null; });
 
   const lookingAt = (docs) => docs.some((d) => looking.has(d));
-  PE.units = { looking: lookingAt, of: units, all, unitOf, slotOf, pageAt, slotLabel, slotOrder, match, idOf, stem, set: setSections, detect, edit, goTo, setScope, here, pageCount, countOf, rawBytes, readPage, readAll, addOutline, get scope() { return scope; } };
+  PE.units = { looking: lookingAt, of: units, all, unitOf, slotOf, pageAt, slotLabel, slotOrder, match, idOf, stem, set: (doc, ...a) => { doc.hand = true; setSections(doc, ...a); }, detect, edit, goTo, setScope, here, pageCount, countOf, rawBytes, readPage, readAll, addOutline, get scope() { return scope; } };
 })();

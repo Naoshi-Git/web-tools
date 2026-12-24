@@ -223,6 +223,7 @@
   $('pe-ref-edit').addEventListener('click', async () => {
     const r = refs.find((x) => x.id === srcSel.value);
     if (!r || r.type !== 'application/pdf') { toast('画像は編集できません。部品として読み込むと、ページに置けます', 'warn'); return; }
+    if (!await window.PdfRichEditor.settle()) return;
     const doc = PE.addDoc({ bytes: (await U.rawBytes(r)).slice(), name: r.name });
     Object.assign(doc, { sections: r.sections, marks: r.marks, probed: r.probed });
     remove(r);
