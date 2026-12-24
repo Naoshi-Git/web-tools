@@ -38,7 +38,7 @@
     bytes: null, name: '', handle: null, viewPdf: null, infos: [], pages: [],
     state: [], initial: [], undo: [], redo: [], savedState: null,
     sel: [], selPage: -1, tool: 'select', multi: false, zoom: 1, frames: false, editBody: false,
-    color: COLORS[0], lw: 1.6, fonts: new Map(), pdfDoc: null, loadId: 0, numericEdit: false
+    color: COLORS[0], lw: 1.6, fonts: new Map(), pdfDoc: null, loadId: 0, numericEdit: false, lostBefore: 0
   };
 
   try { Object.assign(app, (({ color, lw, frames }) => ({ color: color || app.color, lw: lw || app.lw, frames: !!frames }))(JSON.parse(localStorage.getItem(PREFS_KEY)) || {})); } catch (_) { /* 既定値のまま */ }
@@ -50,6 +50,7 @@
   function setLoading(text) {
     el.loading.hidden = !text;
     el.shell.inert = !!text;
+    $('peSettings').inert = !!text;
     if (text) el.loadingText.textContent = text;
   }
   const nextFrame = () => new Promise((r) => setTimeout(r, 0));
@@ -59,7 +60,7 @@
     standardFontDataUrl: `${PDFJS_DATA_BASE}/standard_fonts/`, isEvalSupported: false, disableFontFace: true
   }).promise;
 
-  async function openPdf(bytes, name, handle, { keepBodyFlag = false, unsaved = false, stamp = null } = {}) {
+  async function openPdf(bytes, name, handle, { keepBodyFlag = false, unsaved = false, stamp = null, numericEdit = false, lostBefore = 0 } = {}) {
     const id = ++app.loadId;
     if (!keepBodyFlag) { app.editBody = false; el.body.checked = false; }
     setLoading('PDF を読み込んでいます…');
@@ -84,11 +85,12 @@
         }
         pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN_BASE}/pdf.worker.min.js`;
         const probe = await M.buildProbePdf(bytes, infos);
+        if (id !== app.loadId) return;
         fontMaps = new Map();
         if (!probe) break;
         const probePdf = await openInPdfjs(probe.bytes);
         let failed;
-        try { failed = await resolveTexts(pdfDoc, probePdf, probe.probes, fontMaps); } finally { probePdf.destroy().catch(() => {}); }
+        try { failed = await resolveTexts(pdfDoc, probePdf, probe.probes, fontMaps, () => id === app.loadId); } finally { probePdf.destroy().catch(() => {}); }
         if (id !== app.loadId) return;
         if (!failed.length) break;
         // 文字を読み取れないページは全体を背景として固定し、書き足しだけできるようにする
@@ -103,7 +105,7 @@
       if (id !== app.loadId) { viewPdf.destroy(); return; }
 
       closeDocument();
-      Object.assign(app, { bytes, name, handle: handle || null, viewPdf, infos, pdfDoc, fontMaps, stamp, undo: [], redo: [], sel: [], selPage: -1, numericEdit: false });
+      Object.assign(app, { bytes, name, handle: handle || null, viewPdf, infos, pdfDoc, fontMaps, stamp, undo: [], redo: [], sel: [], selPage: -1, numericEdit, lostBefore });
       app.state = infos.map((i) => M.buildObjects(i));
       app.initial = app.state;
       app.savedState = unsaved ? null : app.state;
@@ -218,9 +220,11 @@
     leaf.horizontal = m[0] > 0 && Math.abs(m[1]) < 0.02 * Math.abs(m[0]) && Math.abs(m[2]) < 0.4 * Math.abs(m[3]);
   }
 
-  async function resolveTexts(pdfDoc, viewPdf, probes, fontMaps) {
+  async function resolveTexts(pdfDoc, viewPdf, probes, fontMaps, isCurrent) {
     const failed = [];
     for (let n = 0; n < probes.length; n++) {
+      // 別の読み込みが始まっていたら、その表示を上書きせずに抜ける
+      if (!isCurrent()) return failed;
       const { pageNo, texts, index } = probes[n];
       setLoading(`文字を読み取っています… ${n + 1} / ${probes.length}`);
       try {
@@ -1243,12 +1247,18 @@
   el.body.addEventListener('change', async () => {
     if (!app.bytes) return;
     // 今の編集を反映した内容から読み直す（元の読み込み内容に戻すと、保存済みの編集が失われる）
-    const unsaved = isDirty(), want = el.body.checked, { name, handle, stamp } = app;
+    const unsaved = isDirty(), want = el.body.checked, { name, handle, stamp, numericEdit } = app;
+    const lost = M.lostComments(app.infos, app.state, app.initial);
+    if (app.state !== app.initial && !window.confirm(`ここまでの編集を反映して読み直します。切り替えたあとは、これより前には戻せません。${lost ? `\n編集した注釈 ${lost} 件のコメント本文も失われます。` : ''}\n続けますか？`)) {
+      el.body.checked = app.editBody;
+      return;
+    }
+    const lostBefore = app.lostBefore + lost;
     try {
       setLoading('編集を反映しています…');
       const bytes = await prepare();
       app.editBody = want;
-      await openPdf(bytes, name, handle, { keepBodyFlag: true, unsaved, stamp });
+      await openPdf(bytes, name, handle, { keepBodyFlag: true, unsaved, stamp, numericEdit, lostBefore });
     } catch (e) {
       setLoading('');
       el.body.checked = app.editBody;
@@ -1341,7 +1351,7 @@
     const warns = [];
     if (same) warns.push('元のファイルと同じ名前です。');
     if (app.numericEdit && /^\d+点/.test(app.name)) warns.push('数字を編集しています。点数を直した場合は、ファイル名の点数と登録済みの点数も合わせてください。');
-    const lost = M.lostComments(app.infos, app.state, app.initial);
+    const lost = app.lostBefore + M.lostComments(app.infos, app.state, app.initial);
     if (lost) warns.push(`コメント付きの注釈 ${lost} 個は、形や色を変えたため普通の描画として保存します。コメント本文は残りません。`);
     el.saveWarn.textContent = warns.join(' ');
     el.saveWarn.hidden = !warns.length;

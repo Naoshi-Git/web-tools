@@ -395,7 +395,7 @@
           const ctm = mul(fm, st.ctm);
           const formRes = dictGet(ctx, x.dict, 'Resources');
           // 模様の座標はフォーム基準なので、模様を含むフォームは展開せず 1 部品として扱う
-          const pats = dictGet(ctx, formRes, 'Pattern');
+          const pats = dictGet(ctx, formRes || res, 'Pattern');
           const hasPattern = pats && pats.keys && pats.keys().length > 0;
           if (depth > 8 || hasPattern || st.smask || st.oc || dictGet(ctx, x.dict, 'OC') || (group && (st.fa < 1 || st.sa < 1 || st.bm !== 'Normal'))) {
             push('form', { name, raw: rawX, raster: true, box: transformBox(bb, ctm) });
@@ -682,7 +682,8 @@
     for (const l of info.leaves) {
       const b = l.kind === 'path' || l.kind === 'image' ? rawBox(l) : null;
       l.locked = info.bodyLocked || info.forceLock || l.order <= lastScan || l.fixed || (l.kind === 'text' && l.st.Tr === 3) ||
-        (!!b && l.kind === 'path' && l.fill && area(b) >= pageArea * 0.85) || (l.kind === 'path' && !b);
+        (!!b && l.kind === 'path' && l.fill && area(b) >= pageArea * 0.85) || (l.kind === 'path' && !b) ||
+        (l.kind === 'form' && !!l.box && area(l.box) >= pageArea * 0.85);
     }
   }
 
@@ -1091,8 +1092,10 @@
         const t = annotShift(info.annots.find((a) => a.k === k).leaves, nowLeaves);
         if (t) { kept.set(k, t); touched.delete(k); }
       });
-      const bodyChanged = [...wasLeaves.values()].some((l) => l.annot === undefined && nowLeaves.get(l.id) !== l);
       const extra = [...nowLeaves.values()].filter((l) => l.annot !== undefined ? touched.has(l.annot) : !wasLeaves.has(l.id)).sort((a, b) => a.order - b.order);
+
+      // 余分な Q があるページは、q で包むと元の座標が変わるので、書き足しだけでも本文ごと書き直す
+      const bodyChanged = [...wasLeaves.values()].some((l) => l.annot === undefined && nowLeaves.get(l.id) !== l) || (extra.length > 0 && info.track.under > 0);
 
       const sink = new ResourceSink(ctx, node.Resources());
       const parts = [];
@@ -1107,12 +1110,13 @@
       if (bodyChanged) {
         const old = refsOf(node);
         node.set(nm('Contents'), newStream);
-        // 消した内容がファイルに残らないよう、どこからも使われなくなった古いストリームは削除する
-        old.reverse().forEach(dropUnused);
+        // 消した内容がファイルに残らないよう、使われなくなった古いストリームを削除する。
+        // 配列が中身を参照しているので、配列、中身の順に調べる
+        old.forEach(dropUnused);
         node.set(nm('Resources'), sink.dict());
       } else if (extra.length) {
-        // 元の命令列で q と Q の数が合っていない場合も、書き足しに座標のずれを持ち込まない
-        const open = ctx.register(ctx.flateStream('q\n'.repeat(1 + info.track.under))), close = ctx.register(ctx.flateStream('\n' + 'Q\n'.repeat(1 + info.track.open)));
+        // 元の命令列に閉じていない q があっても、書き足しに座標のずれを持ち込まない
+        const open = ctx.register(ctx.flateStream('q\n')), close = ctx.register(ctx.flateStream('\n' + 'Q\n'.repeat(1 + info.track.open)));
         const raw = node.get(nm('Contents'));
         const v = deref(ctx, raw);
         const old = v instanceof L().PDFArray ? v.asArray() : raw ? [raw] : [];
