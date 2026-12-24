@@ -1,67 +1,13 @@
-/* PDF 注釈エディター まとめて書き出す（結合・分割・QR・容量・ZIP） v3.2.0 */
+/* PDF 注釈エディター まとめて書き出す（結合・生徒ごと・ページ番号ごと・容量・ZIP） v3.3.0 */
 (() => {
   'use strict';
 
-  const M = window.PdfEditModel, T = window.PdfText, PE = window.PdfEditor;
+  const M = window.PdfEditModel, PE = window.PdfEditor, U = PE.units;
   const { app, bus, toast } = PE, { h, mb } = PE.panel;
   const $ = (id) => document.getElementById(id);
-  const JSQR_URL = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
-  const JSQR_SRI = 'sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx';
   const dlg = $('pe-export-dialog'), form = $('pe-export-form');
-  const ui = { docs: $('pe-ex-docs'), mode: $('pe-ex-mode'), param: $('pe-ex-param'), paramRow: $('pe-ex-param-row'), paramLabel: $('pe-ex-param-label'), name: $('pe-ex-name'), limit: $('pe-ex-limit'), mb: $('pe-ex-mb'), list: $('pe-ex-list'), status: $('pe-ex-status'), paste: $('pe-ex-paste'), pasteBox: $('pe-ex-paste-box'), zip: $('pe-ex-zip'), folder: $('pe-ex-folder'), each: $('pe-ex-each'), over: $('pe-ex-over'), scan: $('pe-ex-scan'), log: $('pe-ex-log'), cancel: $('pe-ex-close') };
+  const ui = { docs: $('pe-ex-docs'), mode: $('pe-ex-mode'), param: $('pe-ex-param'), paramRow: $('pe-ex-param-row'), paramLabel: $('pe-ex-param-label'), name: $('pe-ex-name'), limit: $('pe-ex-limit'), mb: $('pe-ex-mb'), list: $('pe-ex-list'), status: $('pe-ex-status'), paste: $('pe-ex-paste'), pasteBox: $('pe-ex-paste-box'), zip: $('pe-ex-zip'), folder: $('pe-ex-folder'), each: $('pe-ex-each'), over: $('pe-ex-over'), log: $('pe-ex-log'), cancel: $('pe-ex-close') };
   const yieldUi = () => new Promise((r) => setTimeout(r, 0));
-
-  /* ================= QR ================= */
-  const REGIONS = [[0.6, 0, 0.4, 0.25], [0, 0.8, 0.4, 0.2], [0, 0, 0.4, 0.25], [0.6, 0.8, 0.4, 0.2], [0, 0, 1, 1]];
-  async function readPage(pdf, no) {
-    const page = await pdf.getPage(no), base = page.getViewport({ scale: 1 });
-    const vp = page.getViewport({ scale: Math.min(3, 1684 / Math.max(base.width, base.height)) });
-    const c = document.createElement('canvas');
-    c.width = Math.round(vp.width);
-    c.height = Math.round(vp.height);
-    const g = c.getContext('2d', { willReadFrequently: true });
-    await page.render({ canvasContext: g, viewport: vp, background: '#ffffff' }).promise;
-    page.cleanup();
-    const found = [];
-    REGIONS.forEach(([x, y, w, hh], k) => {
-      if (k > 1 && found.length) return;                       // 右上と左下で読めれば、ほかは探さない
-      const im = g.getImageData(Math.floor(x * c.width), Math.floor(y * c.height), Math.floor(w * c.width), Math.floor(hh * c.height));
-      const r = window.jsQR(im.data, im.width, im.height, { inversionAttempts: 'dontInvert' });
-      if (r && r.data && !found.includes(r.data)) found.push(r.data);
-    });
-    c.width = c.height = 0;
-    return found;
-  }
-  /** 4 桁以下の数字だけのものは「ページ番号＋総ページ数」、それ以外を区分の目印とみなす */
-  const isPageNo = (t) => /^\d{1,4}$/.test(t);
-  function keyOf(codes) {
-    const key = codes.filter((t) => !isPageNo(t)).sort((a, b) => b.length - a.length)[0] || null;
-    const no = codes.find((t) => /^\d{4}$/.test(t));
-    return { key, first: !!no && +no.slice(0, 2) === 1 };
-  }
-  const idOf = (key) => ((key || '').match(/\d+/g) || []).sort((a, b) => b.length - a.length)[0] || (key || '').replace(/[^\w-]+/g, '_').slice(0, 40);
-  async function scanDoc(doc, tick) {
-    if (doc.qr && doc.qr.state === doc.state) return doc.qr.pages;
-    await T.loadScript(JSQR_URL, JSQR_SRI);
-    const pdf = await PE.openInPdfjs((await PE.prepare(doc)).slice());
-    try {
-      const pages = [];
-      for (let k = 1; k <= pdf.numPages; k++) { tick(`QR を読み取っています… ${doc.name} ${k} / ${pdf.numPages}`); pages.push(await readPage(pdf, k)); await yieldUi(); }
-      doc.qr = { state: doc.state, pages };
-      return pages;
-    } finally { pdf.destroy().catch(() => {}); }
-  }
-  /** QR が変わる所で区切る。QR のないページ（別紙）は直前の区分に入れる */
-  function segments(pages) {
-    const out = [];
-    pages.forEach((codes, k) => {
-      const { key, first } = keyOf(codes);
-      const cur = out[out.length - 1];
-      if (!cur || (key && cur.key && (key !== cur.key || (first && cur.pages.length > 0)))) out.push({ key, pages: [k] });
-      else { cur.pages.push(k); if (!cur.key) cur.key = key; }
-    });
-    return out;
-  }
 
   /* ================= 容量 ================= */
   const LEVELS = [[220, 0.82], [200, 0.76], [170, 0.72], [150, 0.68], [130, 0.62], [110, 0.56], [96, 0.5]];
@@ -197,7 +143,7 @@
     if (!codes.some((c) => c.length)) return true;
     const pdf = await PE.openInPdfjs(bytes.slice());
     try {
-      for (let k = 0; k < codes.length; k++) if (codes[k].length) { const now = await readPage(pdf, k + 1); if (codes[k].some((c) => !now.includes(c))) return false; }
+      for (let k = 0; k < codes.length; k++) if (codes[k].length) { const now = await U.readPage(pdf, k + 1); if (codes[k].some((c) => !now.includes(c))) return false; }
       return true;
     } finally { pdf.destroy().catch(() => {}); }
   }
@@ -224,11 +170,6 @@
   /* ================= 計画 ================= */
   let plan = [], planSeq = 0, working = false, broken = false;
   const chosen = () => app.docs.filter((d) => { const c = ui.docs.querySelector(`[data-doc="${d.id}"]`); return c && c.checked; });
-  async function pageCount(doc) {
-    if (doc.infos.length) return doc.infos.length;
-    if (!doc.count) { const pdf = await PE.openInPdfjs(await PE.prepare(doc).then((b) => b.slice())); doc.count = pdf.numPages; pdf.destroy().catch(() => {}); }
-    return doc.count;
-  }
   const range = (n) => Array.from({ length: n }, (_, k) => k);
   function parseRanges(text, n, over = () => {}) {
     const out = [];
@@ -246,16 +187,18 @@
     }
     return out;
   }
-  const stem = (n) => n.replace(/\.pdf$/i, '');
+  const stem = U.stem;
+  const FIELDS = /\{(元|番号|生徒|ID|位置|ページ)\}/gi;
   function fillNames() {
     const t = ui.name.value.trim() || '{元}', seen = new Map(), width = Math.max(2, String(plan.length).length);
     plan.forEach((o, k) => {
       if (o.typed === undefined) {
         const pages = o.parts[0].pages, all = o.parts.length > 1 || !pages;
-        const word = { 元: stem(o.parts[0].doc.name), 番号: String(k + 1).padStart(width, '0'), ID: o.key ? idOf(o.key) : '', ページ: all ? '' : pages.length > 1 ? `${pages[0] + 1}-${pages[pages.length - 1] + 1}` : String(pages[0] + 1) };
+        const from = stem(o.parts[0].doc.name), who = o.unit && o.unit.name !== from ? o.unit.name : '';
+        const word = { 元: from, 番号: String(k + 1).padStart(width, '0'), 生徒: who, ID: o.key ? U.idOf(o.key) : '', 位置: o.slot ? U.slotLabel(o.slot).replace(/\s/g, '') : '', ページ: all ? '' : pages.length > 1 ? `${pages[0] + 1}-${pages[pages.length - 1] + 1}` : String(pages[0] + 1) };
         // 入れるもののない項目は、隣の区切り記号ごと省く
-        const bare = t.replace(/\{(元|番号|ID|ページ)\}/gi, (m, w) => (word[w.toUpperCase()] ? m : '\0')).replace(/^\0[_\-\s]*|[_\-\s]*\0/g, '');
-        o.name = PE.cleanName(bare.replace(/\{(元|番号|ID|ページ)\}/gi, (_, w) => word[w.toUpperCase()])) || `書き出し_${k + 1}`;
+        const bare = t.replace(FIELDS, (m, w) => (word[w.toUpperCase()] ? m : '\0')).replace(/^\0[_\-\s]*|[_\-\s]*\0/g, '');
+        o.name = PE.cleanName(bare.replace(FIELDS, (_, w) => word[w.toUpperCase()])) || `書き出し_${k + 1}`;
       } else o.name = o.typed;
       let name = o.name;
       for (let n = 2; seen.has(name.toLowerCase()); n++) name = `${o.name}(${n})`;
@@ -263,24 +206,33 @@
       o.name = name;
     });
   }
-  async function makePlan(scan) {
+  async function makePlan() {
     if (working) return;
     const my = ++planSeq, mode = ui.mode.value, docs = chosen();
-    ui.scan.hidden = mode !== 'qr';
     ui.paramRow.hidden = !['every', 'range'].includes(mode);
     ui.paramLabel.textContent = mode === 'every' ? '何ページごと' : 'ページの範囲（区切りは / ）';
     ui.param.placeholder = mode === 'every' ? '2' : '1-3 / 4-6 / 7,9';
     const out = [];
-    let msg = '', bad = false, waiting = false;
+    let msg = '', bad = false;
     for (const doc of docs) {
       try {
-        if (mode === 'each') out.push({ parts: [{ doc, pages: null }], count: await pageCount(doc) });
-        else if (mode === 'merge') { if (!out.length) out.push({ parts: [], count: 0 }); out[0].parts.push({ doc, pages: null }); out[0].count += await pageCount(doc); } else if (mode === 'qr') {
-          if (!scan && !(doc.qr && doc.qr.state === doc.state)) { msg = '「QR を読み取る」を押すと、区分ごとの一覧を作ります。'; waiting = true; continue; }
-          const pages = await scanDoc(doc, say);
-          for (const s of segments(pages)) out.push({ parts: [{ doc, pages: s.pages }], key: s.key, count: s.pages.length, codes: s.pages.map((k) => pages[k]) });
+        if (mode === 'each') out.push({ parts: [{ doc, pages: null }], count: await U.pageCount(doc) });
+        else if (mode === 'merge') { if (!out.length) out.push({ parts: [], count: 0 }); out[0].parts.push({ doc, pages: null }); out[0].count += await U.pageCount(doc); } else if (mode === 'unit' || mode === 'slot') {
+          await U.pageCount(doc);
+          if (!doc.sections) { say(`生徒の区切りを調べています… ${doc.name}`); await U.detect(doc).catch(() => { msg = `「${doc.name}」は生徒の区切りを調べられなかったため、1 人分として扱います。`; }); }
+          for (const u of U.of(doc)) {
+            if (mode === 'unit') { out.push({ parts: [{ doc, pages: u.pages }], unit: u, key: u.key, count: u.pages.length }); continue; }
+            u.pages.forEach((k, i) => {
+              let o = out.find((x) => x.slot === u.slots[i]);
+              if (!o) out.push(o = { parts: [], slot: u.slots[i], count: 0 });
+              const last = o.parts[o.parts.length - 1];
+              if (last && last.doc === doc) last.pages.push(k); else o.parts.push({ doc, pages: [k] });
+              o.count++;
+            });
+          }
+          if (mode === 'slot') out.sort((a, b) => U.slotOrder(a.slot) - U.slotOrder(b.slot));
         } else {
-          const n = await pageCount(doc), text = ui.param.value.trim();
+          const n = await U.pageCount(doc), text = ui.param.value.trim();
           const sets = mode === 'every' ? range(Math.ceil(n / Math.max(1, parseInt(text || '2', 10) || 1))).map((k) => { const m = Math.max(1, parseInt(text || '2', 10) || 1); return range(n).slice(k * m, k * m + m); }) : text ? parseRanges(text, n, () => { msg = `「${doc.name}」は ${n} ページまでなので、そこまでを書き出します。`; }) : [];
           if (mode === 'range' && !text) msg = 'ページの範囲を入力してください。';
           sets.forEach((pages) => out.push({ parts: [{ doc, pages }], count: pages.length }));
@@ -294,12 +246,9 @@
       if (my !== planSeq) return;
     }
     if (my !== planSeq) return;
-    if (!bad && !waiting) {
-      if (mode === 'qr' && out.length && !out.some((o) => o.key)) msg = 'QR コードを読み取れませんでした。枚数か範囲で分けてください。';
-      else if (mode === 'qr' && out.some((o) => !o.key)) msg = 'QR のない区分があります。名前を確かめてください。';
-    }
+    if (!bad && mode === 'unit' && docs.length && docs.every((d) => U.of(d).length < 2) && docs.length === 1) msg = '生徒の区切りがないため、1 件のままです。「区切り」から分け方を指定できます。';
     plan = out;
-    broken = bad || waiting;
+    broken = bad;
     fillNames();
     drawPlan();
     say(msg);
@@ -309,7 +258,7 @@
     ui.list.replaceChildren(...plan.map((o) => {
       const i = h('input', { type: 'text', class: 't3-input', value: o.name, 'aria-label': '書き出す名前' });
       i.addEventListener('change', () => { const v = PE.cleanName(stem(i.value)); o.typed = v || undefined; fillNames(); drawPlan(); });
-      const pages = o.parts.length > 1 ? `${o.parts.length} 件` : o.parts[0].pages ? `p.${o.parts[0].pages[0] + 1}${o.count > 1 ? '〜' : ''}` : '';
+      const pages = o.slot ? '' : o.parts.length > 1 ? `${o.parts.length} 件` : o.parts[0].pages ? `p.${o.parts[0].pages[0] + 1}${o.count > 1 ? '〜' : ''}` : '';
       return h('div', { class: 'pe-ex-row' }, i, h('small', {}, `${pages} ${o.count} ページ`.trim()), h('small', { class: 'pe-ex-size' + (o.warn ? ' is-warn' : ''), title: o.warn || '' }, o.warn ? `${mb(o.size)} ⚠` : o.size ? mb(o.size) : ''));
     }));
     const ok = plan.length > 0 && !working && !broken;
@@ -322,11 +271,20 @@
   const loaded = new Map();
   /** 書き出しに使う文書の内容。1 回の書き出しの間は、最初に読んだ時点のものを使い続ける */
   async function sourceOf(doc) {
+    if (!doc.loaded && doc.edits) await PE.ensureDoc(doc);
     if (!loaded.has(doc)) loaded.set(doc, { state: doc.state, bytes: await PE.prepare(doc), pdf: null });
     return loaded.get(doc);
   }
   async function build(o) {
-    if (o.parts.length === 1 && !o.parts[0].pages) return (await sourceOf(o.parts[0].doc)).bytes;
+    if (o.parts.length === 1 && !o.parts[0].pages) {
+      const { doc } = o.parts[0], { bytes } = await sourceOf(doc);
+      if (U.of(doc).length < 2 || !doc.sections.some((s) => s.name)) return bytes;
+      // 生徒の名前を付けた PDF は、名前と区切りも残す。もとからあるしおりは変えない
+      const pdf = await PDFLib.PDFDocument.load(bytes, { updateMetadata: false }), old = pdf.catalog.get(N('Outlines')), root = old && M.deref(pdf.context, old);
+      if (root && !root.get(N('WTUnits'))) return bytes;
+      bookmark(pdf, o);
+      return pdf.save({ updateFieldAppearances: false, useObjectStreams: true });
+    }
     const out = await PDFLib.PDFDocument.create({ updateMetadata: false });
     const made = [];
     for (const { doc, pages } of o.parts) {
@@ -342,7 +300,24 @@
     }
     mergeCatalog(out, made);
     prune(out);
+    bookmark(out, o);
     return out.save({ updateFieldAppearances: false, useObjectStreams: true });
+  }
+  /** 何人分かをまとめた PDF には、生徒の名前のしおりを付ける。開き直したときに同じ区切りへ戻せる */
+  function bookmark(out, o) {
+    const entries = [];
+    let at = 0;
+    for (const { doc, pages } of o.parts) {
+      const us = U.of(doc);
+      let last = null;
+      for (const k of pages || range(U.countOf(doc))) { const u = us.find((x) => x.pages.includes(k)); if (u && u !== last) { entries.push({ start: at, name: u.name }); last = u; } at++; }
+    }
+    if (entries.length > 1) U.addOutline(out, entries);
+  }
+  /** 書き出す PDF にあるはずの QR。編集していない文書は、区切りを調べたときの結果を使う */
+  function codesOf(o) {
+    if (!o.parts.every(({ doc }) => doc.codes && doc.loaded && doc.codes.state === doc.state)) return null;
+    return o.parts.flatMap(({ doc, pages }) => (pages || range(doc.codes.pages.length)).map((k) => doc.codes.pages[k]));
   }
   const N = (s) => PDFLib.PDFName.of(s);
   /** 表示の切り替え（レイヤー）と入力欄は文書の側に登録があるので、ページと一緒に写す */
@@ -423,11 +398,7 @@
         let bytes = await build(o);
         o.warn = '';
         if (limit && bytes.length > limit) {
-          let codes = o.codes;
-          if (!codes) {
-            // 分割に QR を使わないときも、QR が読めなくなっていないかを見る
-            try { await T.loadScript(JSQR_URL, JSQR_SRI); const pdf = await PE.openInPdfjs(bytes.slice()); try { codes = []; for (let n = 1; n <= pdf.numPages; n++) { codes.push(await readPage(pdf, n)); await yieldUi(); } } finally { pdf.destroy().catch(() => {}); } } catch (_) { codes = null; }
-          }
+          const codes = codesOf(o) || await U.readAll(bytes, (k, n) => { say(`QR を確かめています… ${k} / ${n}（${o.name}）`); }).catch(() => null);
           const r = await shrink(bytes, limit, codes);
           bytes = r.bytes;
           if (!r.ok) o.warn = r.qr === false ? 'これ以上圧縮すると QR が読めなくなるため、指定の容量を超えています' : '画像を圧縮しても、指定の容量に収まりませんでした';
@@ -447,7 +418,7 @@
     }
   }
   function finish({ warns, states }, text) {
-    if (ui.mode.value !== 'range') states.forEach((s, d) => { d.savedState = s; });
+    if (ui.mode.value !== 'range') states.forEach((s, d) => { d.savedState = s; d.unsaved = false; });
     bus.dispatchEvent(new CustomEvent('docs'));
     PE.refreshAll();
     if (warns.length) { say(`${warns.length} 件は指定の容量に収まっていません。一覧の ⚠ を確かめてください。`); toast(`${text}（${warns.length} 件は容量超過）`, 'warn', 6000); } else { dlg.close(); toast(text, 'success', 4500); }
@@ -506,25 +477,32 @@
     finish(r, `${r.jobs.length} 件を上書きしました`);
   }));
 
+  function listDocs() {
+    const off = new Set(app.docs.filter((d) => { const c = ui.docs.querySelector(`[data-doc="${d.id}"]`); return c && !c.checked; }));
+    ui.docs.replaceChildren(...app.docs.map((d) => {
+      const c = h('input', { type: 'checkbox', checked: !off.has(d) });
+      c.dataset.doc = d.id;
+      return h('label', {}, c, h('span', {}, d.name), PE.isDirty(d) ? h('small', {}, '編集あり') : null, h('button', { type: 'button', class: 'pe-link', onclick: () => U.edit(d) }, U.of(d).length > 1 ? `${U.of(d).length} 人の区切り` : '区切り'));
+    }));
+  }
   function open() {
     if (!app.docs.length || dlg.open) return;
     if (working) { dlg.showModal(); return; }                  // 書き出しの途中で閉じられたら、その続きを見せる
-    ui.docs.replaceChildren(...app.docs.map((d) => {
-      const c = h('input', { type: 'checkbox', checked: true });
-      c.dataset.doc = d.id;
-      return h('label', {}, c, h('span', {}, d.name), PE.isDirty(d) ? h('small', {}, '編集あり') : null);
-    }));
+    ui.docs.replaceChildren();
+    listDocs();
+    // つながった PDF を開いているときは、生徒ごとから始める
+    if (!touched) { ui.mode.value = app.docs.some((d) => U.of(d).length > 1) ? 'unit' : 'each'; ui.name.value = TEMPLATES[ui.mode.value]; }
     ui.pasteBox.hidden = true;
     ui.folder.hidden = !window.showDirectoryPicker || PE.coarse();
     dlg.showModal();
     makePlan();
   }
-  const TEMPLATES = { each: '{元}', merge: '{元}_結合', qr: '{ID}_{元}', every: '{元}_{番号}', range: '{元}_{ページ}' };
-  ui.mode.addEventListener('change', () => { ui.name.value = TEMPLATES[ui.mode.value]; makePlan(); });
+  let touched = false;
+  const TEMPLATES = { each: '{元}', merge: '{元}_結合', unit: '{生徒}_{元}', slot: '{位置}_全員', every: '{元}_{番号}', range: '{元}_{ページ}' };
+  ui.mode.addEventListener('change', () => { touched = true; ui.name.value = TEMPLATES[ui.mode.value]; makePlan(); });
   ui.docs.addEventListener('change', () => makePlan());
   ui.param.addEventListener('input', () => makePlan());
   ui.name.addEventListener('input', () => { plan.forEach((o) => { o.typed = undefined; }); fillNames(); drawPlan(); });
-  ui.scan.addEventListener('click', async () => { ui.scan.disabled = true; try { await makePlan(true); } finally { ui.scan.disabled = false; } });
   ui.limit.addEventListener('change', () => { ui.mb.disabled = !ui.limit.checked; });
   $('pe-ex-paste-btn').addEventListener('click', () => { ui.pasteBox.hidden = !ui.pasteBox.hidden; if (!ui.pasteBox.hidden) { ui.paste.value = plan.map((o) => o.name).join('\n'); ui.paste.focus(); ui.paste.select(); } });
   $('pe-ex-paste-go').addEventListener('click', () => {
@@ -538,8 +516,61 @@
   });
   dlg.addEventListener('cancel', (e) => { if (working) e.preventDefault(); });
   form.addEventListener('submit', (e) => e.preventDefault());
+  bus.addEventListener('units', () => { if (dlg.open && !working && !U.looking(app.docs)) { listDocs(); makePlan(); } });
+
+  /* ================= つなげる・分ける ================= */
+  /** 開いているものを、いまの編集を反映した新しい PDF に組み替えて開き直す */
+  async function rebuild(jobs, text) {
+    const olds = [...new Set(jobs.flatMap((o) => o.parts.map((p) => p.doc)))];
+    if (!window.confirm(`${text}\n\nいまの編集は反映されます。もとの ${olds.length} 件はこの画面から閉じ、端末のファイルは変わりません。組み替える前の操作は「元に戻す」では戻せません。`)) return;
+    try {
+      const made = await PE.withLoading('組み替えています…', async (tick) => {
+        const out = [];
+        try {
+          for (const [k, o] of jobs.entries()) {
+            tick(`組み替えています… ${k + 1} / ${jobs.length}`);
+            await yieldUi();
+            out.push({ bytes: await build(o), name: o.name + '.pdf', sections: o.sections || null, marks: o.marks || null });
+          }
+        } finally { loaded.clear(); }
+        return out;
+      });
+      const docs = made.map((x) => Object.assign(PE.addDoc({ bytes: x.bytes, name: x.name }), { sections: x.sections, marks: x.marks, probed: true, unsaved: true }));
+      await PE.activate(docs[0]);
+      if (app.doc !== docs[0]) return;
+      for (const d of olds) await PE.closeDoc(d, true);
+      toast(`${docs.length === 1 ? '1 つにつなげました' : `${docs.length} 件に分けました`}。まだ保存していません`, 'success', 5000);
+    } catch (e) { console.warn(e); toast(e.message && /[ぁ-ん]/.test(e.message) ? e.message : '組み替えられませんでした', 'error', 6000); }
+  }
+  /** 区切りを調べ終わる前に組み替えると、何人分もが 1 人として固まってしまう */
+  const probe = (docs) => PE.withLoading('生徒の区切りを調べています…', async () => {
+    const bad = [];
+    for (const d of docs) await U.detect(d).catch(() => { if (!d.sections) bad.push(d.name); });
+    return bad.length ? `\n\n${bad.map((n) => `「${n}」`).join('')}は生徒の区切りを調べられなかったため、1 人分として扱います。` : '';
+  });
+  $('pe-chain').addEventListener('click', async () => {
+    const o = { parts: app.docs.map((doc) => ({ doc, pages: null })), name: `${stem(app.docs[0].name)} ほか${app.docs.length - 1}件`, sections: [], marks: [] };
+    let at = 0, warn = '';
+    try {
+      warn = await probe(app.docs);
+      for (const d of app.docs) { const n = await U.pageCount(d); U.of(d).forEach((u) => o.sections.push({ start: at + u.pages[0], name: u.name, key: u.key })); range(n).forEach((k) => o.marks.push(d.marks ? d.marks[k] : null)); at += n; }
+    } catch (_) { toast('読み込めないファイルがあります。閉じてから、もう一度押してください', 'error'); return; }
+    if (!o.marks.some(Boolean)) o.marks = null;
+    rebuild([o], `開いている ${app.docs.length} 件を 1 つの PDF につなげます。${warn}`);
+  });
+  $('pe-split').addEventListener('click', async () => {
+    const d = app.doc;
+    await probe([d]);
+    if (d !== app.doc) return;
+    const us = U.of(d), seen = new Map();
+    rebuild(us.map((u) => {
+      const n = (seen.get(u.name) || 0) + 1;
+      seen.set(u.name, n);
+      return { parts: [{ doc: d, pages: u.pages }], name: PE.cleanName(`${u.name}_${stem(d.name)}`) + (n > 1 ? `(${n})` : ''), sections: [{ start: 0, name: u.name, key: u.key }], marks: d.marks ? u.pages.map((k) => d.marks[k]) : null };
+    }), `「${d.name}」を、生徒ごとの ${us.length} 件に分けます。`);
+  });
   $('pe-export-open').addEventListener('click', open);
   $('pe-save-many').addEventListener('click', () => { PE.el.saveDlg.close(); open(); });
 
-  Object.assign(PE, { exporter: { open, get plan() { return plan; } } });
+  Object.assign(PE, { exporter: { open, shrink, get plan() { return plan; } } });
 })();

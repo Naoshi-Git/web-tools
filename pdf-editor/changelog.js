@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 修正ログ（JSON） v3.2.0 */
+/* PDF 注釈エディター 修正ログ（JSON） v3.3.0 */
 /*
  * 開いた直後の部品と今の部品を比べ、何をどう直したかを書き出す。操作の途中経過ではなく結果の差なので、
  * 元に戻した操作は残らない。座標は見たままのページの左上を原点とする pt。
@@ -6,7 +6,7 @@
 (() => {
   'use strict';
 
-  const M = window.PdfEditModel, T = window.PdfText, PE = window.PdfEditor;
+  const M = window.PdfEditModel, T = window.PdfText, Paint = window.PdfPaint, PE = window.PdfEditor;
   const { app, toast } = PE;
   const $ = (id) => document.getElementById(id);
   const r1 = (v) => Math.round(v * 10) / 10;
@@ -18,11 +18,10 @@
     return { x: r1(t[0]), y: r1(t[1]), w: r1(t[2] - t[0]), h: r1(t[3] - t[1]) };
   }
   const uniq = (a) => [...new Set(a.filter(Boolean))];
-  const paint = (l) => (l.recolor && M.mainColor(l) !== M.WHITE ? l.recolor : M.mainColor(l));
   function describeLeaf(l, p) {
     const out = { type: l.chars ? 'text' : l.raster ? 'image' : l.fill ? (l.stroke ? 'fill+stroke' : 'fill') : 'stroke', rect: rect(M.leafBox(l), p) };
     if (l.chars) out.text = l.chars.map((c) => c.u).join('');
-    if (!l.raster) out.color = l.chars ? T.leafStyle(l).color : paint(l);
+    if (!l.raster) { const f = Paint.read({ leaves: [l] }); out.color = (f.text || f.line || f.fill || {}).color; if (f.fill && f.line) out.fill = f.fill.color; }
     return out;
   }
   function describe(o, p, info) {
@@ -36,7 +35,11 @@
       if (lines) for (const [k, n] of [['u', 'underline'], ['s', 'strike'], ['hl', 'highlight']]) deco[n] = lines.some((l) => l.chars.some((c) => c.st[k]));
       out.style = Object.keys(deco).filter((k) => deco[k]);
     }
-    out.colors = uniq(o.leaves.filter((l) => !l.raster).map((l) => (l.chars ? T.leafStyle(l).color : paint(l))));
+    const f = Paint.read(o), tone = (v) => v && { color: v.color, ...(v.alpha < 1 ? { alpha: Math.round(v.alpha * 100) / 100 } : null) };
+    out.colors = uniq([f.text, f.line].map((v) => v && v.color));
+    if (f.fill) out.fill = tone(f.fill);
+    const thin = [f.text, f.line].find((v) => v && v.alpha < 1);
+    if (thin) out.alpha = tone(thin).alpha;
     if (!texts.length && M.canDash(o)) { out.line = M.dashOf(o); const l = o.leaves.find((x) => x.stroke); if (l) out.lineWidth = r1((l.st.lw * M.scaleOf(l.st.ctm))); }
     return out;
   }
@@ -54,7 +57,8 @@
       const a = describe(o, p, info), b = describe(n, p, info), what = [];
       if (!same(a.text, b.text)) what.push('text');
       if (!same(a.style, b.style) || !same(a.fonts, b.fonts) || !same(a.sizes, b.sizes)) what.push('format');
-      if (!same(a.colors, b.colors)) what.push('color');
+      if (!same(a.colors, b.colors) || a.alpha !== b.alpha) what.push('color');
+      if (!same(a.fill, b.fill)) what.push('fill');
       if (a.line !== b.line || a.lineWidth !== b.lineWidth) what.push('line');
       if (a.rect && b.rect) {
         if (Math.abs(a.rect.w - b.rect.w) > 0.3 || Math.abs(a.rect.h - b.rect.h) > 0.3) what.push('resize');

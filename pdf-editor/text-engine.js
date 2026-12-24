@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 文字エンジン v3.2.0 */
+/* PDF 注釈エディター 文字エンジン v3.3.0 */
 /*
  * 文字の読み取り（行・書式）、組み直し、折り返し、同梱フォントの読み込みを受け持つ。
  * 書式は 1 文字ごとに { src, f, b, i, u, s, hl, color, size } で持つ。
@@ -214,7 +214,7 @@
       src: leaf.id, f: leaf.kind === 'text' ? 'orig' : familyOf(leaf),
       b: leaf.kind === 'text' ? isBoldName(n) || leaf.st.Tr === 2 : /B$|^bold$/.test(leaf.font) || leaf.st.Tr === 2,
       i: leaf.kind === 'text' ? isItalicName(n) || !!leaf.italic : !!leaf.italic,
-      color: leaf.recolor && css !== M.WHITE ? leaf.recolor : css, size: +leafSize(leaf).toFixed(1)
+      color: css, size: +leafSize(leaf).toFixed(1)
     };
   }
 
@@ -224,7 +224,7 @@
     if (l.kind !== 'path' || l.raster || !b || b[2] <= line.x + 0.5 || b[0] >= line.x1 - 0.5) return null;
     const e = line.size, y = (b[1] + b[3]) / 2 - line.y, h = b[3] - b[1];
     if (M.thinH(b) && h < Math.max(3, 0.3 * e)) return y > -0.42 * e && y < 0.14 * e ? 'u' : y >= 0.14 * e && y < 0.55 * e ? 's' : null;
-    const c = l.recolor || l.st.fill.css;
+    const c = l.st.fill.css;
     if (l.fill && !l.stroke && c && c !== M.WHITE && luminance(c) > 0.62 && h > 0.6 * e && h < 1.8 * e && y > 0 && y < 0.75 * e && l.segs.length <= 6) return 'hl';
     return null;
   }
@@ -280,7 +280,7 @@
       }
       // 編集欄に出す文字。離れた英単語の間には仮の空白（join: true）を挟む
       ln.chars = [];
-      const flags = (x) => { const o = {}; for (const { t, b } of ln.decor) if (x > b[0] - 0.05 && x < b[2] + 0.05) o[t] = t === 'hl' ? null : true; for (const { t, l, b } of ln.decor) if (t === 'hl' && x > b[0] && x < b[2]) o.hl = l.recolor || l.st.fill.css; return o; };
+      const flags = (x) => { const o = {}; for (const { t, b } of ln.decor) if (x > b[0] - 0.05 && x < b[2] + 0.05) o[t] = t === 'hl' ? null : true; for (const { t, l, b } of ln.decor) if (t === 'hl' && x > b[0] && x < b[2]) o.hl = l.st.fill.css; return o; };
       ln.items.forEach((it, li) => {
         const next = ln.items[li + 1];
         it.leaf.chars.forEach((c) => {
@@ -344,7 +344,7 @@
         const k = st.size / base.size;
         if (Math.abs(k - 1) > 0.004) leaf.m = M.mul(leaf.m, [k, 0, 0, k, 0, 0]);
         if (st.i && !base.i) { leaf.tm = M.mul([1, 0, SKEW, 1, 0, 0], leaf.tm); leaf.italic = true; }
-        if (st.color !== base.color) { leaf.st = fillState(leaf.st, st.color); leaf.recolor = undefined; }
+        if (st.color !== base.color) { leaf.st = fillState(leaf.st, st.color); }
         placeText(leaf);
         leaf = settle(leaf);
         return { leaves: [leaf], end: M.apply(leafMatrix(leaf), leaf.adv, 0) };
@@ -497,7 +497,7 @@
     }
     if (redo.size) {
       const like = {};
-      for (const d of line.decor) if (redo.has(d.t) && d.t !== 'hl') like[d.t] = { dy: (d.b[1] + d.b[3]) / 2 - line.y, css: d.l.recolor || M.mainColor(d.l), lw: Math.max(0.3, d.b[3] - d.b[1]) };
+      for (const d of line.decor) if (redo.has(d.t) && d.t !== 'hl') like[d.t] = { dy: (d.b[1] + d.b[3]) / 2 - line.y, css: M.mainColor(d.l), lw: Math.max(0.3, d.b[3] - d.b[1]) };
       leaves = leaves.concat(makeDecor(pos, line.y, [...redo], order, like));
     }
     return { ...obj, leaves: sortLeaves(leaves), _box: undefined };
@@ -575,7 +575,7 @@
     }
     if (plates.size) {
       const now = obj.leaves.filter((l) => l.chars && l.chars.length);
-      const bare = (l) => { const on = over(l, now); return !on.some(isWhite) && (mixed || on.some((t) => leafStyle(t).color === (l.recolor || M.mainColor(l)))); };
+      const bare = (l) => { const on = over(l, now); return !on.some(isWhite) && (mixed || on.some((t) => leafStyle(t).color === M.mainColor(l))); };
       obj = { ...obj, _box: undefined, leaves: obj.leaves.filter((l) => !plates.has(l.id) || !bare(l)) };
     }
     // 文字全体を囲む枠は、文字の増減に合わせて右と下を動かす
@@ -759,6 +759,6 @@
 
   global.PdfText = {
     host, FAMILY, chosen, loadScript, loadFont, layoutText, placeText, leafStyle, familyOf, fontLabel, fontReport, missingChars, addUserFont, thin, leafMatrix,
-    canEdit, canReflow, upright, textLines, textBox, applyLines, reflow, compose, bundledLeaf, splitByFont, originalFace
+    canEdit, canReflow, upright, textLines, textBox, applyLines, reflow, compose, boxPath, bundledLeaf, splitByFont, originalFace
   };
 })(window);

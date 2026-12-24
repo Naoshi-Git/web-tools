@@ -1,5 +1,5 @@
 /**
- * TIFF Annotator v3.2.0 — Web Tools
+ * TIFF Annotator v3.3.0 — Web Tools
  * - 60fps HiDPI Canvas renderer with KonLabT3.createLRUMap(12) bitmap cache & rAF dirty-flag scheduler
  * - Multi-image workflow with per-image markers, view transform, and Undo/Redo history
  * - Fully editable color classes (native color picker + preset swatches, inline label, visibility toggle, add/delete)
@@ -16,7 +16,7 @@
   const PREFS_KEY = 'tiff-annotator-prefs-v2';
   const SESSION_CACHE_KEY = 'tiff-annotator-session-v2';
   const QUICK_STATE_KEY = 'tiff-annotator-quick-state-v1';
-  const APP_VERSION = '3.2.0';
+  const APP_VERSION = '3.3.0';
   const TIFF_DECODE_ERROR = 'TIFF画像のデコードに失敗しました（破損または未対応の形式です）。';
   const MAX_SESSION_BLOB_BYTES = 40 * 1024 * 1024; // 40 MB total blob budget
   const SESSION_SAVE_DEBOUNCE_MS = 800;

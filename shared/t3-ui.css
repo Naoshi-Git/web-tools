@@ -1,12 +1,12 @@
 /* CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private. */
 /* ==========================================================================
-   Web Tools Unified T3 Design System v3.2.0
+   Web Tools Unified T3 Design System v3.3.0
    Layered Architecture: tokens -> base -> layout -> components -> app
    ========================================================================== */
 
 @layer tokens, base, layout, components, app;
 
-@import url('./css/tokens.css?v=3.2.0') layer(tokens);
-@import url('./css/base.css?v=3.2.0') layer(base);
-@import url('./css/layout.css?v=3.2.0') layer(layout);
-@import url('./css/components.css?v=3.2.0') layer(components);
+@import url('./css/tokens.css?v=3.3.0') layer(tokens);
+@import url('./css/base.css?v=3.3.0') layer(base);
+@import url('./css/layout.css?v=3.3.0') layer(layout);
+@import url('./css/components.css?v=3.3.0') layer(components);
