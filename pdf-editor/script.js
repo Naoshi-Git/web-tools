@@ -15,7 +15,7 @@
 
   const $ = (id) => document.getElementById(id);
   const el = {
-    view: $('pe-view'), stack: $('pe-stack'), empty: $('pe-empty'), file: $('pe-file'),
+    shell: document.querySelector('.t3-shell'), view: $('pe-view'), stack: $('pe-stack'), empty: $('pe-empty'), file: $('pe-file'),
     openBtn: $('pe-open'), emptyOpen: $('pe-empty-open'), sample: $('pe-sample'),
     undo: $('pe-undo'), redo: $('pe-redo'), save: $('pe-save'),
     badge: $('pe-file-badge'), tools: $('pe-tools'), ctx: $('pe-ctx'), ctxCount: $('pe-ctx-count'),
@@ -49,11 +49,17 @@
   /* ================= 読み込み ================= */
   function setLoading(text) {
     el.loading.hidden = !text;
+    el.shell.inert = !!text;
     if (text) el.loadingText.textContent = text;
   }
   const nextFrame = () => new Promise((r) => setTimeout(r, 0));
 
-  async function openPdf(bytes, name, handle, { keepBodyFlag = false } = {}) {
+  const openInPdfjs = (data) => pdfjsLib.getDocument({
+    data, cMapUrl: `${PDFJS_DATA_BASE}/cmaps/`, cMapPacked: true,
+    standardFontDataUrl: `${PDFJS_DATA_BASE}/standard_fonts/`, isEvalSupported: false, disableFontFace: true
+  }).promise;
+
+  async function openPdf(bytes, name, handle, { keepBodyFlag = false, unsaved = false, stamp = null } = {}) {
     const id = ++app.loadId;
     if (!keepBodyFlag) { app.editBody = false; el.body.checked = false; }
     setLoading('PDF を読み込んでいます…');
@@ -68,7 +74,7 @@
       }
       const count = pdfDoc.getPageCount();
       const locked = new Set();
-      let infos, view;
+      let infos, fontMaps;
       for (let attempt = 0; ; attempt++) {
         infos = [];
         for (let k = 0; k < count; k++) {
@@ -76,28 +82,31 @@
           if (k % 5 === 4) { setLoading(`部品に分けています… ${k + 1} / ${count}`); await nextFrame(); }
           if (id !== app.loadId) return;
         }
-        view = await M.buildViewPdf(bytes, infos);
         pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN_BASE}/pdf.worker.min.js`;
-        viewPdf = await pdfjsLib.getDocument({
-          data: view.bytes, cMapUrl: `${PDFJS_DATA_BASE}/cmaps/`, cMapPacked: true,
-          standardFontDataUrl: `${PDFJS_DATA_BASE}/standard_fonts/`, isEvalSupported: false, disableFontFace: true
-        }).promise;
-        const failed = await resolveTexts(pdfDoc, viewPdf, view.probes, infos);
-        if (!failed.length || attempt > 0) break;
+        const probe = await M.buildProbePdf(bytes, infos);
+        fontMaps = new Map();
+        if (!probe) break;
+        const probePdf = await openInPdfjs(probe.bytes);
+        let failed;
+        try { failed = await resolveTexts(pdfDoc, probePdf, probe.probes, fontMaps); } finally { probePdf.destroy().catch(() => {}); }
+        if (id !== app.loadId) return;
+        if (!failed.length) break;
         // 文字を読み取れないページは全体を背景として固定し、書き足しだけできるようにする
+        if (attempt > 1) throw new Error('この PDF の文字を読み取れませんでした');
         failed.forEach((k) => locked.add(k));
-        await viewPdf.destroy();
       }
+      const view = await M.buildViewPdf(bytes, infos);
+      viewPdf = await openInPdfjs(view.bytes);
       if (id !== app.loadId) { viewPdf.destroy(); return; }
       setLoading('画像部品を準備しています…');
       await renderRasters(viewPdf, view.rasters);
       if (id !== app.loadId) { viewPdf.destroy(); return; }
 
       closeDocument();
-      Object.assign(app, { bytes, name, handle: handle || null, viewPdf, infos, pdfDoc, undo: [], redo: [], sel: [], selPage: -1, numericEdit: false });
+      Object.assign(app, { bytes, name, handle: handle || null, viewPdf, infos, pdfDoc, fontMaps, stamp, undo: [], redo: [], sel: [], selPage: -1, numericEdit: false });
       app.state = infos.map((i) => M.buildObjects(i));
       app.initial = app.state;
-      app.savedState = app.state;
+      app.savedState = unsaved ? null : app.state;
       await buildPages();
       el.empty.hidden = true;
       el.stack.hidden = false;
@@ -128,7 +137,6 @@
     if (app.viewPdf) app.viewPdf.destroy().catch(() => {});
     app.viewPdf = null;
     app.pages = [];
-    app.fontMaps = new Map();
     el.stack.textContent = '';
   }
 
@@ -167,18 +175,27 @@
     return d;
   }
 
+  const isLatin = (u) => /^[\x21-\u024f\u2010-\u2026]+$/.test(u || '');
+
   /** 1 leaf 分の文字の並びから、輪郭・送り幅・外接枠を決める。glyphs: [{u, code, w(em), segs}|number] */
   function layoutText(leaf, glyphs) {
     const { fs, Tc, Tw, Tz, Ts } = leaf.st;
     const th = Tz / 100;
     const p = fs < 4 ? 4 : 2;
-    let x = 0, d = '';
+    let x = 0, d = '', gap = false;
     const chars = [];
     for (const g of glyphs) {
-      if (typeof g === 'number') { x -= g / 1000 * fs * th; continue; }
+      if (typeof g === 'number') {
+        x -= g / 1000 * fs * th;
+        // 空白文字を使わず字送りだけで空けた単語間は、編集時に空白として見せる
+        if (g < -200 && chars.length) gap = true;
+        continue;
+      }
       if (g.segs.length) d += placeGlyph(g.segs, x, fs * th, fs, Ts, p);
       const x0 = x;
       x += (g.w * fs + Tc + (g.space ? Tw : 0)) * th;
+      if (gap && isLatin(chars[chars.length - 1].u) && isLatin(g.u)) chars.push({ u: ' ', x0, x1: x0 });
+      gap = false;
       chars.push({ u: g.u, code: g.code, x0, x1: x });
     }
     finishText(leaf, d, chars, x, fs);
@@ -201,13 +218,10 @@
     leaf.horizontal = m[0] > 0 && Math.abs(m[1]) < 0.02 * Math.abs(m[0]) && Math.abs(m[2]) < 0.4 * Math.abs(m[3]);
   }
 
-  async function resolveTexts(pdfDoc, viewPdf, probes, infos) {
+  async function resolveTexts(pdfDoc, viewPdf, probes, fontMaps) {
     const failed = [];
-    app.pendingFontMaps = new Map();
-    const pageOf = new Map();
-    infos.forEach((i) => i.leaves.concat(i.annots.flatMap((a) => a.leaves)).forEach((l) => pageOf.set(l, i.index)));
     for (let n = 0; n < probes.length; n++) {
-      const { pageNo, texts } = probes[n];
+      const { pageNo, texts, index } = probes[n];
       setLoading(`文字を読み取っています… ${n + 1} / ${probes.length}`);
       try {
         const page = await viewPdf.getPage(pageNo);
@@ -226,8 +240,8 @@
           const font = await getObj(page.commonObjs, fid);
           if (!font) throw new Error('font');
           const fkey = String(leaf.st.font.raw);
-          let fm = app.pendingFontMaps.get(fkey);
-          if (!fm) app.pendingFontMaps.set(fkey, fm = Object.assign(M.fontInfo(pdfDoc, leaf.st.font.raw), { map: new Map() }));
+          let fm = fontMaps.get(fkey);
+          if (!fm) fontMaps.set(fkey, fm = Object.assign(M.fontInfo(pdfDoc, leaf.st.font.raw), { map: new Map() }));
           const codes = leaf.show.v.filter((t) => t.t === 's').flatMap((t) => M.stringBytes(t.raw));
           const real = glyphs.filter((g) => g && typeof g === 'object');
           const codesOk = fm.bytes && codes.length === real.length * fm.bytes;
@@ -239,17 +253,17 @@
             const key = fid + g.fontChar;
             let segs = cache.get(key);
             if (!segs) {
-              const need = g.fontChar && !(g.unicode || '').match(/^\s*$/);
+              const need = !leaf.locked && g.fontChar && !(g.unicode || '').match(/^\s*$/);
               const cmds = need ? await getObj(page.commonObjs, `${font.loadedName}_path_${g.fontChar}`) : null;
               if (need && !cmds) throw new Error('glyph');
               segs = cmds ? glyphSegs(cmds) : [];
-              cache.set(key, segs);
+              if (!leaf.locked) cache.set(key, segs);
             }
             const u = (g.unicode || '').normalize('NFC');
             const code = codesOk ? codes.slice(gi * fm.bytes, (gi + 1) * fm.bytes).map((b) => b.toString(16).padStart(2, '0')).join('') : null;
             gi++;
             const item = { u, code, w: g.width / 1000, segs, space: !!g.isSpace };
-            if (code && u && !fm.map.has(u)) fm.map.set(u, item);
+            if (code && u && !leaf.locked && !fm.map.has(u)) fm.map.set(u, item);
             list.push(item);
           }
           if (leaf.after) leaf.tm = M.mul([1, 0, 0, 1, leaf.after.adv + (leaf.after.trail || 0), 0], leaf.after.tm);
@@ -258,10 +272,9 @@
         }
       } catch (e) {
         console.warn('文字の読み取りに失敗', e.message);
-        failed.push(pageOf.get(texts[0]));
+        failed.push(index);
       }
     }
-    app.nextFontMaps = app.pendingFontMaps;
     return failed;
   }
 
@@ -291,7 +304,6 @@
   }
 
   async function buildPages() {
-    app.fontMaps = app.nextFontMaps || new Map();
     for (const info of app.infos) {
       const pg = await app.viewPdf.getPage(info.index + 1);
       const vp = pg.getViewport({ scale: 1 });
@@ -615,7 +627,15 @@
     for (const ln of lines) {
       ln.items.sort((a, b) => a.x - b.x);
       ln.leaves = ln.items.map((i) => i.leaf);
-      ln.text = ln.leaves.map((l) => l.chars.map((c) => c.u).join('')).join('');
+      // 編集欄に出す文字。離れた英単語の間には仮の空白（join: true）を挟む
+      ln.chars = [];
+      ln.items.forEach((it, li) => {
+        const next = ln.items[li + 1];
+        it.leaf.chars.forEach((c) => [...c.u].forEach((u) => ln.chars.push({ u, li })));
+        const last = ln.chars[ln.chars.length - 1];
+        if (next && next.x - it.x1 > 0.18 * it.size && isLatin(last && last.u) && isLatin((next.leaf.chars[0] || {}).u)) ln.chars.push({ u: ' ', li, join: true });
+      });
+      ln.text = ln.chars.map((c) => c.u).join('');
       ln.x = ln.items[0].x;
     }
     return lines;
@@ -682,12 +702,13 @@
       const cs = [...text];
       for (let k = 0; fm && k < cs.length;) {
         let n = 3, g = null;
+        if (cs[k] === ' ' && !fm.map.has(' ')) { units.push(-280); k++; continue; }
         for (; n > 0 && !g; n--) g = k + n <= cs.length ? fm.map.get(cs.slice(k, k + n).join('')) : null;
         units.push(g);
         k += g ? n + 1 : 1;
       }
-      if (fm && fm.bytes && units.every(Boolean)) {
-        const leaf = { ...like, id: M.nextLeafId(), show: { t: 'a', v: [{ t: 's', raw: '<' + units.map((g) => g.code).join('') + '>' }] }, after: null, trail: 0, isNew: true, annot: undefined };
+      if (fm && fm.bytes && units.every(Boolean) && units.some((g) => g.code)) {
+        const leaf = { ...like, id: M.nextLeafId(), show: { t: 'a', v: units.map((g) => (typeof g === 'number' ? { t: 'n', v: g } : { t: 's', raw: '<' + g.code + '>' })) }, after: null, trail: 0, isNew: true, annot: undefined };
         layoutText(leaf, units);
         return leaf;
       }
@@ -700,7 +721,7 @@
 
   /** 1行の編集。変わった部分に重なる leaf だけ組み直し、右側は幅の差だけずらす */
   async function editLine(obj, line, text) {
-    const oldChars = line.leaves.flatMap((l, li) => l.chars.flatMap((c) => [...c.u].map((u) => ({ u, li }))));
+    const oldChars = line.chars;
     const next = [...text];
     let a = 0;
     while (a < oldChars.length && a < next.length && oldChars[a].u === next[a]) a++;
@@ -708,9 +729,11 @@
     while (z < oldChars.length - a && z < next.length - a && oldChars[oldChars.length - 1 - z].u === next[next.length - 1 - z]) z++;
     let i0 = a, i1 = oldChars.length - z;                       // 旧テキストの変更範囲 [i0, i1)
     if (i0 === i1) { if (i0 > 0) i0--; else i1++; }              // 挿入だけなら隣の文字の書式を使う
-    const l0 = oldChars[i0].li, l1 = oldChars[i1 - 1].li;
+    const l0 = oldChars[i0].li;
+    let l1 = oldChars[i1 - 1].li;
+    if (oldChars.slice(i0, i1).some((c) => c.join && c.li === l1)) l1++;   // 仮の空白に触れたら次の語も組み直す
     const before = oldChars.findIndex((c) => c.li === l0);
-    const after = oldChars.length - 1 - [...oldChars].reverse().findIndex((c) => c.li === l1);
+    const after = oldChars.length - 1 - [...oldChars].reverse().findIndex((c) => c.li === l1 && !c.join);
     const middle = next.slice(before, next.length - (oldChars.length - 1 - after)).join('');
     const from = line.items[l0], to = line.items[l1];
     const drop = new Set(line.leaves.slice(l0, l1 + 1).map((l) => l.id));
@@ -743,7 +766,7 @@
   async function applyTextEdit(pageIndex, id, value) {
     let obj = app.state[pageIndex].find((o) => o.id === id);
     if (!obj) return;
-    const start = obj;
+    const start = obj, doc = app.bytes, base = app.state;
     const lines = textLines(obj);
     const next = value.replace(/\r/g, '').split('\n');
     while (next.length > lines.length && next[next.length - 1] === '') next.pop();
@@ -767,6 +790,7 @@
       obj = { ...obj, leaves: obj.leaves.concat(extra), _box: undefined };
     }
     if (obj === start) return;
+    if (app.bytes !== doc || app.state !== base) throw new Error('途中で別の操作があったため、文字の変更を取りやめました');
     if (!obj.leaves.length) commit(pageIndex, app.state[pageIndex].filter((o) => o.id !== id), []);
     else replaceObjs(pageIndex, [obj]);
   }
@@ -1215,9 +1239,18 @@
   el.frames.addEventListener('change', () => { app.frames = el.frames.checked; savePrefs(); app.pages.forEach((p) => { if (p.visible) drawOverlay(p); }); });
   el.body.addEventListener('change', async () => {
     if (!app.bytes) return;
-    if (isDirty() && !window.confirm('切り替えると PDF を読み直すため、保存していない編集は消えます。続けますか？')) { el.body.checked = app.editBody; return; }
-    app.editBody = el.body.checked;
-    await openPdf(app.bytes, app.name, app.handle, { keepBodyFlag: true });
+    // 今の編集を反映した内容から読み直す（元の読み込み内容に戻すと、保存済みの編集が失われる）
+    const unsaved = isDirty(), want = el.body.checked, { name, handle, stamp } = app;
+    try {
+      setLoading('編集を反映しています…');
+      const bytes = await prepare();
+      app.editBody = want;
+      await openPdf(bytes, name, handle, { keepBodyFlag: true, unsaved, stamp });
+    } catch (e) {
+      setLoading('');
+      el.body.checked = app.editBody;
+      toast('切り替えられませんでした', 'error');
+    }
   });
 
   /* ---------- ファイルを開く ---------- */
@@ -1225,7 +1258,7 @@
   async function openFile(file, handle) {
     if (!file) return;
     if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { toast('PDF ファイルを選んでください', 'warn'); return; }
-    await openPdf(new Uint8Array(await file.arrayBuffer()), file.name, handle);
+    await openPdf(new Uint8Array(await file.arrayBuffer()), file.name, handle, { stamp: { t: file.lastModified, n: file.size } });
   }
   async function chooseFile() {
     if (!okToDiscard()) return;
@@ -1256,7 +1289,7 @@
     const item = e.dataTransfer.items && e.dataTransfer.items[0];
     const file = e.dataTransfer.files[0];
     const hp = item && item.getAsFileSystemHandle ? item.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null);
-    if (!okToDiscard()) return;
+    if (!el.loading.hidden || !okToDiscard()) return;
     const h = await hp;
     await openFile(file, h && h.kind === 'file' ? h : null);
   });
@@ -1305,6 +1338,8 @@
     const warns = [];
     if (same) warns.push('元のファイルと同じ名前です。');
     if (app.numericEdit && /^\d+点/.test(app.name)) warns.push('数字を編集しています。点数を直した場合は、ファイル名の点数と登録済みの点数も合わせてください。');
+    const lost = M.lostComments(app.infos, app.state, app.initial);
+    if (lost) warns.push(`コメント付きの注釈 ${lost} 個は、形や色を変えたため普通の描画として保存します。コメント本文は残りません。`);
     el.saveWarn.textContent = warns.join(' ');
     el.saveWarn.hidden = !warns.length;
   }
@@ -1334,6 +1369,9 @@
       let target = null;
       if (!share && mode === 'over') {
         target = app.handle;
+        const now = await target.getFile();
+        if (app.stamp && (now.lastModified !== app.stamp.t || now.size !== app.stamp.n) &&
+          !window.confirm('開いたあとに、元のファイルが別の場所で更新されています。上書きすると、その更新は失われます。続けますか？')) return;
         if (await target.requestPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('書き込みが許可されませんでした');
       } else if (!share && window.showSaveFilePicker && !coarse()) {
         target = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
@@ -1352,6 +1390,7 @@
         a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
       }
+      if (mode === 'over' && !share) { const f = await target.getFile(); app.stamp = { t: f.lastModified, n: f.size }; }
       app.savedState = state;
       el.saveDlg.close();
       toast(`${share ? '共有しました' : mode === 'over' ? '上書きしました' : '保存しました'}（${(bytes.length / 1048576).toFixed(2)} MB）`, 'success', 4000);
@@ -1368,7 +1407,7 @@
 
   /* ---------- キーボード ---------- */
   document.addEventListener('keydown', (e) => {
-    if (!app.bytes || document.querySelector('dialog[open], .t3-modal-backdrop.open') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (!app.bytes || !el.loading.hidden || document.querySelector('dialog[open], .t3-modal-backdrop.open') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     const k = e.key.toLowerCase(), cmd = e.ctrlKey || e.metaKey;
     const run = (fn) => { e.preventDefault(); fn(); };
     if (cmd && k === 'z') run(e.shiftKey ? redo : undo);

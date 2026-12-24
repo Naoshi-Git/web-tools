@@ -232,7 +232,7 @@
 
   let leafSeq = 0;
 
-  function interpret(ctx, text, res, st0, sink, depth) {
+  function interpret(ctx, text, res, st0, sink, depth, track) {
     const ops = parseContent(text);
     let st = st0;
     const stack = [];
@@ -263,6 +263,8 @@
         leaf.fixed = st.font.fixed || !st.fill.css || !!st.smask || !!st.oc;
         leaf.raster = false;
         if (st.Tr >= 4) throw new Error('text clip');
+        // 直前の文字の幅が分からないと、この文字の位置を決められない
+        if (prevShow && prevShow.st.font.fixed) throw new Error('text position');
         prevShow = leaf;
       } else {
         const adj = arrTok.v.reduce((a, t) => a + (t.t === 'n' ? t.v : 0), 0);
@@ -296,7 +298,7 @@
       const v = (k) => (a[k] && a[k].t === 'n' ? a[k].v : 0);
       switch (op) {
         case 'q': stack.push(st); break;
-        case 'Q': if (stack.length) st = stack.pop(); break;
+        case 'Q': if (stack.length) st = stack.pop(); else if (track) track.under++; break;
         case 'cm': {
           const cm = [v(0), v(1), v(2), v(3), v(4), v(5)];
           st = { ...st, ctm: mul(cm, st.ctm), cms: st.cms.concat([cm]) };
@@ -315,7 +317,7 @@
           const name = a[0] && a[0].v;
           const rawGs = resRaw(ctx, res, 'ExtGState', name);
           const d = deref(ctx, rawGs);
-          const next = { ...st, gs: st.gs.filter((g) => g.raw !== rawGs).concat({ name, raw: rawGs }) };
+          const next = { ...st, gs: st.gs.filter((g) => g.raw !== rawGs).concat({ name, raw: rawGs, ctm: st.ctm }) };
           if (d && d.get) {
             next.fa = numOf(dictGet(ctx, d, 'ca'), st.fa);
             next.sa = numOf(dictGet(ctx, d, 'CA'), st.sa);
@@ -368,12 +370,19 @@
           if (path.length) {
             const leaf = push('path', { segs: path, fill: low[0] === 'f' || low[0] === 'b', stroke: low[0] === 's' || low[0] === 'b', rule: op.endsWith('*') ? 'evenodd' : 'nonzero' });
             if ((leaf.fill && !st.fill.css) || (leaf.stroke && !st.stroke.css)) leaf.raster = true;
+            // 模様の位置はページに固定されるため、動かすと柄がずれる。背景として扱う
+            if ((leaf.fill && st.fill.pattern) || (leaf.stroke && st.stroke.pattern)) leaf.fixed = true;
           }
           endPath();
           break;
         }
         case 'sh': push('shade', { name: a[0].v, raw: resRaw(ctx, res, 'Shading', a[0].v), raster: true }); break;
-        case 'BI': push('inline', { data: raw, raster: true }); break;
+        case 'BI': {
+          // フォーム内のインライン画像が名前付きの色空間を使う場合、名前を引き継げない
+          if (depth > 0 && /\/(?:CS|ColorSpace)\s*\/(?!(?:G|RGB|CMYK|I|DeviceGray|DeviceRGB|DeviceCMYK|Indexed)\b)/.test(raw)) throw new Error('inline image colour space');
+          push('inline', { data: raw, raster: true });
+          break;
+        }
         case 'Do': {
           const name = a[0] && a[0].v;
           const rawX = resRaw(ctx, res, 'XObject', name);
@@ -384,12 +393,16 @@
           const bb = numbers(ctx, dictGet(ctx, x.dict, 'BBox')) || [0, 0, 1, 1];
           const group = dictGet(ctx, x.dict, 'Group');
           const ctm = mul(fm, st.ctm);
-          if (depth > 8 || st.smask || st.oc || dictGet(ctx, x.dict, 'OC') || (group && (st.fa < 1 || st.sa < 1 || st.bm !== 'Normal'))) {
+          const formRes = dictGet(ctx, x.dict, 'Resources');
+          // 模様の座標はフォーム基準なので、模様を含むフォームは展開せず 1 部品として扱う
+          const pats = dictGet(ctx, formRes, 'Pattern');
+          const hasPattern = pats && pats.keys && pats.keys().length > 0;
+          if (depth > 8 || hasPattern || st.smask || st.oc || dictGet(ctx, x.dict, 'OC') || (group && (st.fa < 1 || st.sa < 1 || st.bm !== 'Normal'))) {
             push('form', { name, raw: rawX, raster: true, box: transformBox(bb, ctm) });
             break;
           }
           const clip = { segs: [['M', bb[0], bb[1]], ['L', bb[2], bb[1]], ['L', bb[2], bb[3]], ['L', bb[0], bb[3]], ['Z']], rule: 'nonzero', ctm };
-          interpret(ctx, streamText(x), dictGet(ctx, x.dict, 'Resources') || res, { ...st, ctm, cms: st.cms.concat([fm]), clips: st.clips.concat(clip) }, sink, depth + 1);
+          interpret(ctx, streamText(x), formRes || res, { ...st, ctm, cms: st.cms.concat([fm]), clips: st.clips.concat(clip) }, sink, depth + 1);
           break;
         }
 
@@ -429,6 +442,7 @@
         default: break;
       }
     }
+    if (track) track.open = stack.length;
   }
 
   /* ---------- 図形ユーティリティ ---------- */
@@ -506,21 +520,27 @@
 
   /* ---------- 書き出し ---------- */
   class ResourceSink {
-    constructor(ctx) { this.ctx = ctx; this.cats = {}; this.names = new Map(); this.n = 0; }
+    /** base: 元の Resources。以前の保存で付けた名前も含め、使用済みの名前は避ける */
+    constructor(ctx, base) {
+      this.ctx = ctx; this.base = base; this.cats = {}; this.names = new Map(); this.n = 0; this.taken = new Set();
+      if (base) for (const [, v] of base.entries()) { const d = deref(ctx, v); if (d instanceof L().PDFDict) d.keys().forEach((k) => this.taken.add(k.decodeText())); }
+    }
     use(cat, name, raw) {
       if (raw === undefined || raw === null) return name;   // DeviceRGB などの組み込み名
       const key = raw instanceof L().PDFRef ? cat + ':' + raw.toString() : raw;
       const found = this.names.get(key);
       if (found) return found;
-      const id = 'Wt' + (++this.n);
+      let id;
+      do id = 'Wt' + (++this.n); while (this.taken.has(id));
       this.names.set(key, id);
       (this.cats[cat] = this.cats[cat] || {})[id] = raw instanceof L().PDFRef ? raw : raw.clone(this.ctx);
       return id;
     }
     dict() {
-      const d = this.ctx.obj({});
+      const d = this.base ? this.base.clone(this.ctx) : this.ctx.obj({});
       for (const cat of Object.keys(this.cats)) {
-        const c = this.ctx.obj({});
+        const prev = deref(this.ctx, d.get(nm(cat)));
+        const c = prev instanceof L().PDFDict ? prev.clone(this.ctx) : this.ctx.obj({});
         for (const k of Object.keys(this.cats[cat])) c.set(nm(k), this.cats[cat][k]);
         d.set(nm(cat), c);
       }
@@ -544,6 +564,13 @@
     const out = ['q'];
     if (st.oc) out.unshift('/OC /' + sink.use('Properties', st.oc.name, st.oc.raw) + ' BDC');
     if (!isIdentity(leaf.m) && !bare) out.push(mat(leaf.m) + ' cm');
+    for (const g of st.gs) {
+      // ソフトマスクは gs を実行した時点の座標系に固定されるので、その座標系で設定してから戻す
+      const at = st.smask && g.ctm && !isIdentity(g.ctm) ? g.ctm : null;
+      if (at) out.push(mat(at) + ' cm');
+      out.push('/' + sink.use('ExtGState', g.name, g.raw) + ' gs');
+      if (at) out.push(mat(inv(at)) + ' cm');
+    }
     for (const c of st.clips) {
       if (c.skip) continue;
       out.push(pathOps(mapSegs(c.segs, (x, y) => apply(c.ctm, x, y))), c.rule === 'evenodd' ? 'W* n' : 'W n');
@@ -551,7 +578,6 @@
     // 画像は元の cm の並びのまま出す（1つに掛け合わせると、ビューアーによって背景の補間がわずかに変わる）
     if (leaf.kind === 'image' && st.cms.length) st.cms.forEach((c) => { if (!isIdentity(c)) out.push(mat(c) + ' cm'); });
     else if (!isIdentity(st.ctm)) out.push(mat(st.ctm) + ' cm');
-    for (const g of st.gs) out.push('/' + sink.use('ExtGState', g.name, g.raw) + ' gs');
     const isText = leaf.kind === 'text' || leaf.kind === 'ntext';
     if (leaf.kind === 'path' ? leaf.fill : true) out.push(colorOps(st.fill, false, sink, leaf.recolor));
     if (leaf.kind === 'path' ? leaf.stroke : isText && st.Tr > 0) {
@@ -601,9 +627,9 @@
     const node = page.node;
     const crop = page.getCropBox();
     const box = [crop.x, crop.y, crop.x + crop.width, crop.y + crop.height];
-    const info = { index, box, leaves: [], annots: [], error: null, forceLock };
+    const info = { index, box, leaves: [], annots: [], error: null, forceLock, track: { open: 0, under: 0 } };
     try {
-      interpret(ctx, pageContentText(ctx, node), node.Resources(), INITIAL, info.leaves, 0);
+      interpret(ctx, pageContentText(ctx, node), node.Resources(), INITIAL, info.leaves, 0, info.track);
     } catch (e) {
       info.leaves = [];
       info.error = e.message || String(e);
@@ -634,7 +660,9 @@
         interpret(ctx, streamText(ap), dictGet(ctx, ap.dict, 'Resources') || ctx.obj({}), { ...INITIAL, ctm, cms: [ctm], clips: [clip] }, sink, 1);
         if (!sink.length || sink.some((l) => l.fixed)) return;
         sink.forEach((l) => { l.annot = k; l.order = info.leaves.length + l.order + k * 1e5 + 1e6; });
-        info.annots.push({ k, sub, leaves: sink });
+        const note = dictGet(ctx, d, 'Contents');
+        const comment = sub !== 'FreeText' && !!note && !!note.decodeText && note.decodeText().trim() !== '';
+        info.annots.push({ k, sub, leaves: sink, comment });
       } catch (_) { /* 解釈できない注釈は元のまま残す */ }
     });
 
@@ -964,6 +992,47 @@
       : l.kind === 'path' && l.stroke && !l.fill ? { ...l, st: { ...l.st, lw: lw / (scaleOf(l.st.ctm) || 1) }, _raw: undefined } : l)
   });
 
+  /** 注釈の全部品が同じ量だけ平行移動しただけなら [dx, dy]、そうでなければ null */
+  function annotShift(leaves, now) {
+    let t = null;
+    for (const w of leaves) {
+      const l = now.get(w.id);
+      if (!l) { if (leafBox(w)) return null; continue; }
+      if (l.st !== w.st || l.segs !== w.segs || l.show !== w.show || l.recolor || l.kind !== w.kind) return null;
+      if (l.m[0] !== 1 || l.m[1] !== 0 || l.m[2] !== 0 || l.m[3] !== 1) return null;
+      if (t && Math.hypot(l.m[4] - t[0], l.m[5] - t[1]) > 1e-6) return null;
+      t = t || [l.m[4], l.m[5]];
+    }
+    return t;
+  }
+  /** 注釈を注釈のまま動かす（コメントや返信を保つ） */
+  function shiftAnnot(ctx, d, [dx, dy]) {
+    const move = (key) => {
+      const a = dictGet(ctx, d, key);
+      if (!(a instanceof L().PDFArray)) return;
+      const v = a.asArray().map((x) => deref(ctx, x));
+      if (v.length && v[0] instanceof L().PDFArray) d.set(nm(key), ctx.obj(v.map((q) => numbers(ctx, q).map((n, i) => n + (i % 2 ? dy : dx)))));
+      else d.set(nm(key), ctx.obj(numbers(ctx, a).map((n, i) => n + (i % 2 ? dy : dx))));
+    };
+    ['Rect', 'QuadPoints', 'InkList', 'Vertices', 'L', 'CL'].forEach(move);
+    // iPhone が独自に持つ編集用データは元の位置のままなので外す（見た目は AP が持つ）
+    d.delete(nm('AAPL:AKExtras'));
+  }
+  /** 注釈から普通の描画に変わり、コメント本文が残らなくなる注釈の数 */
+  function lostComments(pages, state, initial) {
+    let n = 0;
+    for (const info of pages) {
+      if (state[info.index] === initial[info.index]) continue;
+      const now = new Map();
+      state[info.index].forEach((o) => o.leaves.forEach((l) => now.set(l.id, l)));
+      for (const a of info.annots) {
+        if (!a.comment || !a.leaves.some((l) => now.has(l.id))) continue;
+        if (!annotShift(a.leaves, now)) n++;
+      }
+    }
+    return n;
+  }
+
   /* ---------- 保存 ---------- */
   /**
    * bytes: 元 PDF、pages: parsePage の結果、state: ページごとのオブジェクト配列、
@@ -985,7 +1054,18 @@
       return { ...leaf, st: { ...leaf.st, gs: [{ name: 'marker', raw: marker }] } };
     };
 
-    const usage = new Map();
+    const countRefs = (ref) => {
+      let n = 0;
+      const walk = (v) => {
+        if (v === ref) n++;
+        else if (v instanceof L().PDFArray) v.asArray().forEach(walk);
+        else if (v instanceof L().PDFDict) v.values().forEach(walk);
+        else if (v && v.dict instanceof L().PDFDict) v.dict.values().forEach(walk);
+      };
+      for (const [, v] of ctx.enumerateIndirectObjects()) walk(v);
+      return n;
+    };
+    const dropUnused = (ref) => { if (ref instanceof L().PDFRef && !countRefs(ref)) ctx.delete(ref); };
     const refsOf = (node) => {
       const raw = node.get(nm('Contents'));
       const v = deref(ctx, raw);
@@ -993,8 +1073,6 @@
       if (v instanceof L().PDFArray) v.asArray().forEach((r) => { if (r instanceof L().PDFRef) list.push(r); });
       return list;
     };
-    doc.getPages().forEach((p) => refsOf(p.node).forEach((r) => usage.set(r, (usage.get(r) || 0) + 1)));
-
     const changed = [];
     for (const info of pages) {
       const now = state[info.index], was = initial[info.index];
@@ -1008,10 +1086,15 @@
       // 触った注釈だけをページ本体の描画に置き換え、触っていない注釈はそのまま残す
       const touched = new Set();
       wasLeaves.forEach((l, id) => { if (l.annot !== undefined && nowLeaves.get(id) !== l) touched.add(l.annot); });
+      const kept = new Map();
+      touched.forEach((k) => {
+        const t = annotShift(info.annots.find((a) => a.k === k).leaves, nowLeaves);
+        if (t) { kept.set(k, t); touched.delete(k); }
+      });
       const bodyChanged = [...wasLeaves.values()].some((l) => l.annot === undefined && nowLeaves.get(l.id) !== l);
       const extra = [...nowLeaves.values()].filter((l) => l.annot !== undefined ? touched.has(l.annot) : !wasLeaves.has(l.id)).sort((a, b) => a.order - b.order);
 
-      const sink = new ResourceSink(ctx);
+      const sink = new ResourceSink(ctx, node.Resources());
       const parts = [];
       if (bodyChanged) {
         const body = info.leaves.filter((l) => !wasLeaves.has(l.id)).concat([...nowLeaves.values()].filter((l) => l.annot === undefined && wasLeaves.has(l.id)));
@@ -1022,26 +1105,21 @@
       const newStream = ctx.register(ctx.flateStream(latin1Bytes(parts.join('\n'))));
 
       if (bodyChanged) {
-        // 消した内容がファイルに残らないよう、他ページと共有していない古いストリームは削除する
-        refsOf(node).forEach((r) => { if (usage.get(r) === 1) ctx.delete(r); });
+        const old = refsOf(node);
         node.set(nm('Contents'), newStream);
+        // 消した内容がファイルに残らないよう、どこからも使われなくなった古いストリームは削除する
+        old.reverse().forEach(dropUnused);
         node.set(nm('Resources'), sink.dict());
       } else if (extra.length) {
-        const open = ctx.register(ctx.flateStream('q\n')), close = ctx.register(ctx.flateStream('\nQ\n'));
+        // 元の命令列で q と Q の数が合っていない場合も、書き足しに座標のずれを持ち込まない
+        const open = ctx.register(ctx.flateStream('q\n'.repeat(1 + info.track.under))), close = ctx.register(ctx.flateStream('\n' + 'Q\n'.repeat(1 + info.track.open)));
         const raw = node.get(nm('Contents'));
         const v = deref(ctx, raw);
         const old = v instanceof L().PDFArray ? v.asArray() : raw ? [raw] : [];
         node.set(nm('Contents'), ctx.obj([open, ...old, close, newStream]));
-        const src = node.Resources();
-        const merged = src ? src.clone(ctx) : ctx.obj({});
-        for (const cat of Object.keys(sink.cats)) {
-          const prev = deref(ctx, merged.get(nm(cat)));
-          const c = prev ? prev.clone(ctx) : ctx.obj({});
-          for (const k of Object.keys(sink.cats[cat])) c.set(nm(k), sink.cats[cat][k]);
-          merged.set(nm(cat), c);
-        }
-        node.set(nm('Resources'), merged);
+        node.set(nm('Resources'), sink.dict());
       }
+      kept.forEach((t, k) => shiftAnnot(ctx, deref(ctx, deref(ctx, node.get(nm('Annots'))).get(k)), t));
       if (touched.size) {
         const list = deref(ctx, node.get(nm('Annots'))).asArray();
         const drop = new Set();
@@ -1052,68 +1130,77 @@
           if (pop) drop.add(pop);
         });
         node.set(nm('Annots'), ctx.obj(list.filter((r) => !drop.has(r))));
+        const apRefs = [];
         drop.forEach((r) => {
-          if (!(r instanceof L().PDFRef)) return;
-          const d = ctx.lookup(r);
+          const d = deref(ctx, r);
           const ap = d && d.get ? dictGet(ctx, d, 'AP') : null;
-          const apn = ap && ap.get ? ap.get(nm('N')) : null;
-          const stillUsed = extra.some((l) => l.raw === apn);
-          if (apn instanceof L().PDFRef && !stillUsed) ctx.delete(apn);
-          ctx.delete(r);
+          if (ap && ap.values) apRefs.push(...ap.values());
+          if (r instanceof L().PDFRef) ctx.delete(r);
         });
+        apRefs.forEach(dropUnused);
       }
     }
     const out = await doc.save({ updateFieldAppearances: false, useObjectStreams: true });
     return { bytes: out, changed };
   }
 
+  function addPageTo(doc, box, content, sink) {
+    const ctx = doc.context;
+    const p = doc.addPage([1, 1]);
+    p.node.set(nm('MediaBox'), ctx.obj(box));
+    p.node.delete(nm('CropBox'));
+    p.node.set(nm('Contents'), ctx.register(ctx.flateStream(latin1Bytes(content))));
+    p.node.set(nm('Resources'), sink.dict());
+    return doc.getPageCount();
+  }
+  const freeLeaves = (info) => info.leaves.filter((l) => !l.locked);
+
   /**
-   * 表示用の派生 PDF。各ページの背景だけを残し、文字の輪郭を取り出すための補助ページと、
-   * 画像部品を1つずつ描くページを後ろに足す。
+   * 文字の幅と輪郭を調べるための派生 PDF。ページを書き直すときは固定した文字の位置も要るので、
+   * 動かせる部品のあるページでは、固定した文字も含めて調べる。
    */
+  async function buildProbePdf(bytes, pages) {
+    const doc = await L().PDFDocument.load(bytes, { updateMetadata: false });
+    const probes = [];
+    for (const info of pages) {
+      const body = freeLeaves(info).length ? info.leaves : [];
+      const texts = body.concat(info.annots.flatMap((a) => a.leaves)).filter((l) => l.kind === 'text' && !l.st.font.fixed);
+      if (!texts.length) continue;
+      const sink = new ResourceSink(doc.context);
+      const c = texts.map((l) => 'BT /' + sink.use('Font', l.st.font.name, l.st.font.raw) + ' ' + num(l.st.fs || 1) + ' Tf ' + serTok(l.show) + ' TJ ET').join('\n');
+      probes.push({ pageNo: addPageTo(doc, [0, 0, 100, 100], c, sink), texts, index: info.index });
+    }
+    return probes.length ? { bytes: await doc.save({ updateFieldAppearances: false, useObjectStreams: false }), probes } : null;
+  }
+
+  /** 表示用の派生 PDF。各ページは背景だけを残し、画像部品を 1 つずつ描くページを後ろに足す */
   async function buildViewPdf(bytes, pages) {
     const doc = await L().PDFDocument.load(bytes, { updateMetadata: false });
     const ctx = doc.context;
-    const probes = [], rasters = [];
-    const addPage = (box, content, sink) => {
-      const p = doc.addPage([1, 1]);
-      p.node.set(nm('MediaBox'), ctx.obj(box));
-      p.node.delete(nm('CropBox'));
-      p.node.set(nm('Contents'), ctx.register(ctx.flateStream(latin1Bytes(content))));
-      p.node.set(nm('Resources'), sink.dict());
-      return doc.getPageCount();
-    };
-    const setAnnots = (node, info) => {
-      if (!info.annots.length) return;
-      const hide = new Set(info.annots.map((a) => a.k));
-      node.set(nm('Annots'), ctx.obj(deref(ctx, node.get(nm('Annots'))).asArray().filter((_, k) => !hide.has(k))));
-    };
+    const rasters = [];
     for (const info of pages) {
-      const free = info.leaves.filter((l) => !l.locked);
+      const free = freeLeaves(info);
       const node = doc.getPage(info.index).node;
-      setAnnots(node, info);
+      const base = node.Resources();
+      if (info.annots.length) {
+        const hide = new Set(info.annots.map((a) => a.k));
+        node.set(nm('Annots'), ctx.obj(deref(ctx, node.get(nm('Annots'))).asArray().filter((_, k) => !hide.has(k))));
+      }
       if (free.length) {
-        const sink = new ResourceSink(ctx);
+        const sink = new ResourceSink(ctx, base);
         const content = info.leaves.filter((l) => l.locked).map((l) => emitLeaf(l, sink)).join('\n');
         node.set(nm('Contents'), ctx.register(ctx.flateStream(latin1Bytes(content))));
         node.set(nm('Resources'), sink.dict());
       }
-      const all = free.concat(info.annots.flatMap((a) => a.leaves));
-      const texts = all.filter((l) => l.kind === 'text');
-      if (texts.length) {
-        const sink = new ResourceSink(ctx);
-        const c = texts.map((l) => 'BT /' + sink.use('Font', l.st.font.name, l.st.font.raw) + ' ' + num(l.st.fs || 1) + ' Tf ' + serTok(l.show) + ' TJ ET').join('\n');
-        probes.push({ pageNo: addPage([0, 0, 100, 100], c, sink), texts });
-      }
-      for (const l of all) {
+      for (const l of free.concat(info.annots.flatMap((a) => a.leaves))) {
         if (!l.raster || l.kind === 'text') continue;
         const b = rawBox(l, info.box);
         if (!b || b[2] - b[0] <= 0 || b[3] - b[1] <= 0) continue;
-        const sink = new ResourceSink(ctx);
-        rasters.push({ pageNo: addPage(b, emitLeaf(l, sink), sink), leaf: l, box: b });
+        const sink = new ResourceSink(ctx, base);
+        rasters.push({ pageNo: addPageTo(doc, b, emitLeaf(l, sink), sink), leaf: l, box: b });
       }
     }
-    return { bytes: await doc.save({ updateFieldAppearances: false, useObjectStreams: false }), probes, rasters };
+    return { bytes: await doc.save({ updateFieldAppearances: false, useObjectStreams: false }), rasters };
   }
 
   /** フォント辞書から、文字コードの幅（バイト数）と名前を調べる */
@@ -1132,6 +1219,6 @@
     I, WHITE, mul, inv, apply, scaleOf, isIdentity, transformBox, unionBox, intersectBox, area, contains, bboxOfPoints,
     parseContent, stringBytes, parsePage, buildObjects, groupLeaves, makeObj, rawBox, leafBox, objBox, fullCtm, lineScale,
     segsD, mapSegs, flatten, transformObj, moveShape, lineKind, segEnds, setSegEnds, stretchLine, shapeLeaf, cloneObj, recolorObj, setWidthObj,
-    savePdf, buildViewPdf, fontInfo, plainState, nextLeafId: () => ++leafSeq
+    savePdf, buildProbePdf, buildViewPdf, lostComments, fontInfo, plainState, nextLeafId: () => ++leafSeq
   };
 })(typeof window !== 'undefined' ? window : globalThis);
