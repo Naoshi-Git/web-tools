@@ -1094,8 +1094,10 @@
       });
       const extra = [...nowLeaves.values()].filter((l) => l.annot !== undefined ? touched.has(l.annot) : !wasLeaves.has(l.id)).sort((a, b) => a.order - b.order);
 
-      // 余分な Q があるページは、q で包むと元の座標が変わるので、書き足しだけでも本文ごと書き直す
-      const bodyChanged = [...wasLeaves.values()].some((l) => l.annot === undefined && nowLeaves.get(l.id) !== l) || (extra.length > 0 && info.track.under > 0);
+      // 余分な Q があるページは、q で包むと元の座標が変わるので、書き足しだけでも本文ごと書き直す。
+      // 解析しきれなかったページは、書き直すと内容が欠けるので元の命令列を残す
+      const canRewrite = !info.error && !info.forceLock;
+      const bodyChanged = [...wasLeaves.values()].some((l) => l.annot === undefined && nowLeaves.get(l.id) !== l) || (extra.length > 0 && info.track.under > 0 && canRewrite);
 
       const sink = new ResourceSink(ctx, node.Resources());
       const parts = [];
@@ -1115,8 +1117,8 @@
         old.forEach(dropUnused);
         node.set(nm('Resources'), sink.dict());
       } else if (extra.length) {
-        // 元の命令列に閉じていない q があっても、書き足しに座標のずれを持ち込まない
-        const open = ctx.register(ctx.flateStream('q\n')), close = ctx.register(ctx.flateStream('\n' + 'Q\n'.repeat(1 + info.track.open)));
+        // 元の命令列で q と Q の数が合っていなくても、書き足しに座標のずれを持ち込まない
+        const open = ctx.register(ctx.flateStream('q\n'.repeat(1 + info.track.under))), close = ctx.register(ctx.flateStream('\n' + 'Q\n'.repeat(1 + info.track.open)));
         const raw = node.get(nm('Contents'));
         const v = deref(ctx, raw);
         const old = v instanceof L().PDFArray ? v.asArray() : raw ? [raw] : [];
@@ -1161,13 +1163,13 @@
 
   /**
    * 文字の幅と輪郭を調べるための派生 PDF。ページを書き直すときは固定した文字の位置も要るので、
-   * 動かせる部品のあるページでは、固定した文字も含めて調べる。
+   * 動かせる部品のあるページと、書き足しでも書き直すページ（余分な Q がある）では、固定した文字も含めて調べる。
    */
   async function buildProbePdf(bytes, pages) {
     const doc = await L().PDFDocument.load(bytes, { updateMetadata: false });
     const probes = [];
     for (const info of pages) {
-      const body = freeLeaves(info).length ? info.leaves : [];
+      const body = freeLeaves(info).length || info.track.under > 0 ? info.leaves : [];
       const texts = body.concat(info.annots.flatMap((a) => a.leaves)).filter((l) => l.kind === 'text' && !l.st.font.fixed);
       if (!texts.length) continue;
       const sink = new ResourceSink(doc.context);
