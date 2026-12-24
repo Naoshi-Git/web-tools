@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ja" data-t3-drawer-collapse-below="960">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <script src="../shared/t3-boot.js?v=3.1.0"></script>
+  <title>PDF 注釈エディター — Web Tools</title>
+  <meta name="description" content="PDF に重ねられた赤入れ・注釈を部品として動かし、伸ばし、打ち直して保存するブラウザ完結型ツール">
+  <link rel="icon" type="image/svg+xml" href="../shared/icons/favicon-pdf-editor.svg">
+  <meta property="og:title" content="PDF 注釈エディター — Web Tools" />
+  <meta property="og:description" content="PDF に重ねられた赤入れ・注釈を部品として動かし、伸ばし、打ち直して保存。ファイルは端末の外に送られません。" />
+  <meta property="og:image" content="https://naoshi-git.github.io/web-tools/favicon.png" />
+  <meta property="og:url" content="https://naoshi-git.github.io/web-tools/pdf-editor/" />
+  <meta property="og:type" content="website" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preload" href="../shared/apps.json?v=3.1.0" as="fetch" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
+  <link rel="stylesheet" href="../shared/t3-ui.css?v=3.1.0">
+  <link rel="stylesheet" href="style.css?v=3.1.0">
+  <script defer crossorigin="anonymous" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script defer crossorigin="anonymous" integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI" src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+</head>
+<body data-app-name="PDF 注釈エディター" data-app-version="3.1.0">
+  <input type="file" id="pe-file" accept="application/pdf,.pdf" hidden>
+  <a class="t3-skip-link" href="#t3-main-content">メインコンテンツへスキップ</a>
+  <div class="t3-shell">
+    <aside class="t3-sidebar" id="sidebar" data-t3-sidebar data-t3-preload-fallback="true" data-active-app="pdf-editor" data-base-path="../" aria-label="ツールナビゲーション"></aside>
+    <div class="t3-main">
+      <header class="t3-topbar">
+        <div class="t3-topbar-left">
+          <button type="button" class="t3-icon-btn" data-t3-sidebar-toggle aria-label="サイドバーを開閉" title="サイドバーを開閉"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+          <nav class="t3-breadcrumb" aria-label="パンくずリスト">
+            <a href="../index.html">Web Tools</a>
+            <span class="t3-breadcrumb-sep">/</span>
+            <span class="t3-breadcrumb-current">PDF 注釈エディター</span>
+          </nav>
+          <span id="pe-file-badge" class="pe-file-badge" hidden></span>
+        </div>
+        <div class="t3-topbar-right">
+          <button type="button" id="pe-open" class="t3-btn t3-btn-sm" aria-label="PDF を開く" title="PDF を開く"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 14l1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg><span class="pe-hide-sm">開く</span></button>
+          <button type="button" id="pe-undo" class="t3-icon-btn" disabled aria-label="元に戻す" title="元に戻す (Ctrl+Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></button>
+          <button type="button" id="pe-redo" class="t3-icon-btn" disabled aria-label="やり直し" title="やり直し (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg></button>
+          <button type="button" id="pe-save" class="t3-btn t3-btn-sm t3-btn-primary" disabled title="保存 (Ctrl+S)">保存</button>
+          <div class="t3-header-icon-group">
+            <button type="button" class="t3-icon-btn" data-t3-popover-toggle="peSettings" aria-label="表示と編集の設定" title="表示と編集の設定"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></button>
+          </div>
+        </div>
+      </header>
+
+      <main class="t3-workspace-row" id="t3-main-content" tabindex="-1">
+        <div class="t3-workspace-stage pe-stage">
+          <div id="pe-view" class="t3-dot-canvas pe-view" data-mode="select">
+            <div id="pe-empty" class="pe-empty">
+              <div class="t3-empty-canvas">
+                <div class="t3-empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h6"/><path d="M14 2v4a2 2 0 0 0 2 2h4v3"/><path d="M20.4 14.6a2 2 0 0 1 2.8 2.8L18 22.5l-3.5 1 1-3.5z"/></svg></div>
+                <h1 class="t3-empty-title">赤入れ済みの PDF を開く</h1>
+                <p class="t3-empty-desc">重ねられた記号・下線・文字を 1 つずつ動かし、伸ばし、打ち直して保存できます。ファイルは端末の外に送られません。</p>
+                <div class="pe-empty-actions">
+                  <button type="button" id="pe-empty-open" class="t3-btn t3-btn-primary">PDF を開く</button>
+                  <button type="button" id="pe-sample" class="t3-btn">見本で試す</button>
+                </div>
+              </div>
+            </div>
+            <div id="pe-stack" class="pe-stack" hidden></div>
+          </div>
+
+          <div class="t3-zoom-bar pe-zoom" id="pe-zoom" hidden>
+            <button type="button" id="pe-zoom-out" aria-label="縮小" title="縮小">−</button>
+            <button type="button" id="pe-zoom-fit" class="t3-zoom-val" aria-label="幅に合わせる" title="幅に合わせる">100%</button>
+            <button type="button" id="pe-zoom-in" aria-label="拡大" title="拡大">+</button>
+          </div>
+
+          <div class="pe-dock">
+            <div id="pe-palette" class="pe-bar pe-palette" role="group" aria-label="色" hidden></div>
+            <div id="pe-ctx" class="pe-bar pe-ctx" role="toolbar" aria-label="選択中の部品" hidden>
+              <span id="pe-ctx-count" class="pe-ctx-count" aria-live="polite"></span>
+              <button type="button" id="pe-edit-text" class="t3-btn t3-btn-sm">文字を編集</button>
+              <button type="button" id="pe-group" class="t3-btn t3-btn-sm" title="グループ化 (Ctrl+G)">まとめる</button>
+              <button type="button" id="pe-ungroup" class="t3-btn t3-btn-sm" title="グループ解除 (Ctrl+Shift+G)">ばらす</button>
+              <span id="pe-width-wrap" class="pe-width-wrap"><select id="pe-width" class="t3-input t3-select" aria-label="線の太さ"><option value="0.8">極細</option><option value="1.2">細</option><option value="1.6">標準</option><option value="2.4">太</option><option value="4">極太</option><option value="10">マーカー</option></select></span>
+              <button type="button" id="pe-color" class="t3-icon-btn" aria-label="色を変える" title="色を変える"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22a10 10 0 1 1 10-10c0 2.8-2.2 4-4 4h-2.5a2 2 0 0 0-1.5 3.3 1.6 1.6 0 0 1-1.2 2.7Z"/><circle cx="7.5" cy="11" r=".8"/><circle cx="12" cy="7" r=".8"/><circle cx="16.5" cy="11" r=".8"/></svg></button>
+              <button type="button" id="pe-dup" class="t3-icon-btn" aria-label="複製" title="複製 (Ctrl+D)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></svg></button>
+              <button type="button" id="pe-del" class="t3-icon-btn pe-danger" aria-label="削除" title="削除 (Delete)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+            </div>
+            <div id="pe-tools" class="pe-bar pe-tools" role="toolbar" aria-label="ツール" hidden>
+              <button type="button" class="pe-tool" data-tool="select" aria-pressed="false" title="選択"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 4 7.07 17 2.51-7.39L21 11.07z"/></svg><span>選択</span></button>
+              <button type="button" class="pe-tool" data-tool="multi" aria-pressed="false" title="複数"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="13" height="13" rx="2" stroke-dasharray="3 3"/><path d="M14 18h7M17.5 14.5v7"/></svg><span>複数</span></button>
+              <button type="button" class="pe-tool" data-tool="text" aria-pressed="false" title="文字"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg><span>文字</span></button>
+              <button type="button" class="pe-tool" data-tool="pen" aria-pressed="false" title="ペン"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg><span>ペン</span></button>
+              <button type="button" class="pe-tool" data-tool="marker" aria-pressed="false" title="マーカー"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg><span>マーカー</span></button>
+              <button type="button" class="pe-tool" data-tool="line" aria-pressed="false" title="線"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5"/></svg><span>線</span></button>
+              <button type="button" class="pe-tool" data-tool="arrow" aria-pressed="false" title="矢印"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M9 5h10v10"/></svg><span>矢印</span></button>
+              <button type="button" class="pe-tool" data-tool="ellipse" aria-pressed="false" title="丸"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg><span>丸</span></button>
+              <button type="button" class="pe-tool" data-tool="cross" aria-pressed="false" title="バツ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg><span>バツ</span></button>
+              <button type="button" class="pe-tool" data-tool="rect" aria-pressed="false" title="四角"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="1"/></svg><span>四角</span></button>
+              <button type="button" id="pe-pen-color" class="pe-tool" title="描く色"><i id="pe-color-dot" class="pe-color-dot"></i><span>色</span></button>
+            </div>
+          </div>
+
+          <div id="pe-loading" class="pe-loading" role="status" hidden><i class="pe-spin"></i><span id="pe-loading-text"></span></div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div id="peSettings" class="t3-floating-popover" role="dialog" aria-label="表示と編集の設定">
+    <div class="t3-popover-head">
+      <span class="t3-popover-title"><span>表示と編集の設定</span></span>
+      <button type="button" class="t3-icon-btn" data-t3-popover-close aria-label="閉じる"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    </div>
+    <div class="t3-popover-body">
+      <div class="t3-pop-section">
+        <div class="t3-pop-row">
+          <div class="t3-pop-row-label"><label for="pe-frames">部品の枠を表示</label></div>
+          <div class="t3-pop-ctrl"><label class="t3-switch"><input type="checkbox" id="pe-frames"><span class="t3-switch-track"></span></label></div>
+        </div>
+        <p class="pe-legend"><i style="--c:#2563eb"></i>文字 <i style="--c:#16a34a"></i>線 <i style="--c:#ea580c"></i>記号・図形 <i style="--c:#9333ea"></i>画像</p>
+        <div class="t3-pop-row">
+          <div class="t3-pop-row-label"><label for="pe-body-edit">本文も編集対象にする</label></div>
+          <div class="t3-pop-ctrl"><label class="t3-switch"><input type="checkbox" id="pe-body-edit"><span class="t3-switch-track"></span></label></div>
+        </div>
+        <p class="pe-legend">注釈付きの PDF は、ふだん注釈だけを動かせます。</p>
+      </div>
+      <div class="t3-pop-section">
+        <div class="t3-pop-section-label">操作</div>
+        <ul class="pe-help">
+          <li>タップで選択、ドラッグで移動</li>
+          <li>重なった部品は、同じ場所をもう一度タップすると次へ移る</li>
+          <li>文字はダブルタップで編集</li>
+          <li>線は両端で長さだけ、記号は四隅で比率を保って拡大縮小</li>
+          <li>2 本指またはCtrl＋ホイールで表示を拡大</li>
+          <li>PC は Shift＋クリックか、空白からのドラッグで複数選択</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <dialog id="pe-text-dialog" class="pe-dialog" aria-labelledby="pe-text-title">
+    <form id="pe-text-form">
+      <div class="t3-modal-head"><h2 class="t3-modal-title" id="pe-text-title">文字を編集</h2></div>
+      <div class="t3-modal-body">
+        <textarea id="pe-text-area" class="t3-input pe-textarea" aria-label="文字" spellcheck="false" autocapitalize="off"></textarea>
+        <div id="pe-text-opts" class="pe-text-opts">
+          <label>大きさ <input type="number" id="pe-text-size" class="t3-input" min="4" max="120" step="0.5" value="10" inputmode="decimal"> pt</label>
+          <label><input type="checkbox" id="pe-text-bold" checked> 太字</label>
+        </div>
+        <p id="pe-text-note" class="pe-note"></p>
+      </div>
+      <div class="t3-modal-foot pe-foot">
+        <button type="button" class="t3-btn" data-pe-close>やめる</button>
+        <button type="submit" class="t3-btn t3-btn-primary">反映する</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pe-save-dialog" class="pe-dialog" aria-labelledby="pe-save-title">
+    <form id="pe-save-form">
+      <div class="t3-modal-head"><h2 class="t3-modal-title" id="pe-save-title">保存</h2></div>
+      <div class="t3-modal-body">
+        <label class="pe-choice"><input type="radio" name="mode" value="prefix" id="pe-save-prefix" checked><span><b>先頭に文字を付けて保存</b><input type="text" id="pe-prefix-text" class="t3-input" aria-label="先頭に付ける文字" value="修正_"></span></label>
+        <label class="pe-choice"><input type="radio" name="mode" value="name" id="pe-save-name"><span><b>名前を付けて保存</b><input type="text" id="pe-name-text" class="t3-input" aria-label="ファイル名"></span></label>
+        <label class="pe-choice" id="pe-save-over-row"><input type="radio" name="mode" value="over" id="pe-save-over"><span><b>上書き保存</b><small id="pe-save-over-note"></small></span></label>
+        <p class="pe-preview" id="pe-save-preview"></p>
+        <p class="pe-warn" id="pe-save-warn" hidden></p>
+      </div>
+      <div class="t3-modal-foot pe-foot">
+        <button type="button" class="t3-btn" data-pe-close>やめる</button>
+        <button type="button" class="t3-btn" id="pe-save-share">共有</button>
+        <button type="submit" class="t3-btn t3-btn-primary" id="pe-save-go">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="../shared/t3-ui.js?v=3.1.0"></script>
+  <script defer src="pdf-model.js?v=3.1.0"></script>
+  <script defer src="script.js?v=3.1.0"></script>
+</body>
+</html>

@@ -21,7 +21,7 @@ for (const app of appsData.apps || []) if (app.version !== version) fail(`apps.j
 if (!js.includes(`const SUITE_VERSION = '${version}'`)) fail(`shared/t3-ui.js SUITE_VERSION != ${version}`);
 if (!css.includes(`v${version}`)) fail(`shared/t3-ui.css has no versioned imports for ${version}`);
 
-const htmlFiles = ['index.html', ...walk(path.join(root, 'n-in-1-pdf')).filter((f) => f.endsWith('.html')).map((f) => path.relative(root, f)), 'tiff-annotator/index.html'];
+const htmlFiles = ['index.html', ...walk(path.join(root, 'n-in-1-pdf')).filter((f) => f.endsWith('.html')).map((f) => path.relative(root, f)), 'pdf-editor/index.html', 'tiff-annotator/index.html'];
 for (const rel of htmlFiles) {
   const text = read(rel);
   const appVersion = text.match(/data-app-version="([^"]+)"/);
@@ -44,9 +44,9 @@ for (const rel of htmlFiles) {
   if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html'].includes(rel)) {
     if (!text.includes(`src="pdf-shared.js?v=${version}"`)) fail(`${rel} missing versioned pdf-shared.js`);
   }
-  if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'tiff-annotator/index.html'].includes(rel) &&
+  if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'pdf-editor/index.html', 'tiff-annotator/index.html'].includes(rel) &&
       !text.includes('<html lang="ja" data-t3-drawer-collapse-below="960">')) fail(`${rel} missing 960px drawer contract`);
-  if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'n-in-1-pdf/guide.html', 'tiff-annotator/index.html'].includes(rel)) {
+  if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'n-in-1-pdf/guide.html', 'pdf-editor/index.html', 'tiff-annotator/index.html'].includes(rel)) {
     if (!text.includes('src="../shared/t3-boot.js')) fail(`${rel} missing shared t3-boot.js`);
     if (!/data-t3-sidebar[^>]*data-t3-preload-fallback="true"/.test(text)) fail(`${rel} sidebar missing preload fallback opt-in`);
   }
