@@ -1,4 +1,4 @@
-/* N-in-1 PDF shared runtime v3.1.0 */
+/* N-in-1 PDF shared runtime v3.2.0 */
 (function (global) {
   'use strict';
 
@@ -194,7 +194,9 @@
     };
   }
 
-  async function readPdfEntries(entries, { pdfjsLib, cdnBase, isCurrent, onProgress, onStage, onTask, createDocument }) {
+  // cdnjs は cMap と標準フォントを配っていない（403）ので、npm の配布物から読む
+  const PDFJS_DATA_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174';
+  async function readPdfEntries(entries, { pdfjsLib, isCurrent, onProgress, onStage, onTask, createDocument }) {
     const loaded = new Map();
     const failed = [];
     let activeTask = null;
@@ -207,8 +209,8 @@
         if (!isCurrent()) return { loaded, failed, activeTask, cancelled: true };
         activeTask = pdfjsLib.getDocument({
           data: new Uint8Array(buffer.slice(0)),
-          cMapUrl: `${cdnBase}/cmaps/`, cMapPacked: true,
-          standardFontDataUrl: `${cdnBase}/standard_fonts/`,
+          cMapUrl: `${PDFJS_DATA_BASE}/cmaps/`, cMapPacked: true,
+          standardFontDataUrl: `${PDFJS_DATA_BASE}/standard_fonts/`,
           isEvalSupported: false
         });
         if (onTask) onTask(activeTask);
