@@ -594,7 +594,9 @@
       // 指で触る画面では、小さい部品の中身がつまみで隠れないよう外側へ離す
       const g = COARSE.matches ? 12 : 5;
       [['nw', r.x - g, r.y - g], ['ne', r.x + r.w + g, r.y - g], ['sw', r.x - g, r.y + r.h + g], ['se', r.x + r.w + g, r.y + r.h + g]].forEach((h) => handle(...h));
-      if (objs.length === 1 && reflowable(objs[0])) handle('wrap', r.x + r.w + g, r.y + r.h / 2, 'is-wrap');
+      // 低い部品では、四隅のつまみと重ならないよう、折り返しのつまみをさらに外へ出す
+      const away = r.h + 2 * g < (COARSE.matches ? 52 : 30) ? (COARSE.matches ? 26 : 13) : 0;
+      if (objs.length === 1 && reflowable(objs[0])) handle('wrap', r.x + r.w + g + away, r.y + r.h / 2, 'is-wrap');
     }
   }
 

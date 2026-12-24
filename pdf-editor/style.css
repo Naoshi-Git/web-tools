@@ -188,6 +188,7 @@
 @media (pointer: coarse) {
   .pe-handle { width: 36px; height: 36px; margin: -18px 0 0 -18px; }
   .pe-handle::after { inset: 11px; }
+  .pe-handle.is-wrap::after { inset: 9px 14px; }
   .pe-ctx .t3-btn, .pe-ctx .t3-icon-btn { min-height: 38px; min-width: 38px; }
   .pe-tool { min-width: 50px; min-height: 48px; }
   .pe-rt { width: 38px; height: 38px; }
