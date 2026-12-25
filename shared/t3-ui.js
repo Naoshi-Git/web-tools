@@ -1,6 +1,6 @@
 // CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private.
 /**
- * Web Tools Unified T3 UI Runtime v3.3.0
+ * Web Tools Unified T3 UI Runtime v3.3.1
  * - Theme management (Light / Dark / System) persisted under `konlab-theme`
  * - Resizable left sidebar (`t3-sidebar-width`) & docked right drawer (`t3-right-drawer-width`)
  * - Compact floating tool settings popover (`data-t3-popover-toggle`) with dynamic right-drawer inset
@@ -13,7 +13,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '3.3.0';
+  const SUITE_VERSION = '3.3.1';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
