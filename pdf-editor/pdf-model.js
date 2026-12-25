@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 解析・書き出しモデル v3.3.0 */
+/* PDF 注釈エディター 解析・書き出しモデル v3.3.1 */
 /*
  * ページの content stream を「単独で再現できる描画部品（leaf）」の列へ分解し、
  * 重なりの規則だけでオブジェクトにまとめ、編集後に同じ形で書き戻す。DOM と pdf.js には依存しない。
@@ -218,6 +218,25 @@
     return d && d.get ? d.get(nm(name)) : undefined;
   }
 
+  /**
+   * レイヤー（optional content）が、どのビューアーでも表示されると分かるか。
+   * Acrobat の「入力と署名」は、書いた文字をすべてこの中に入れる。表示されるものは、ふつうの内容と同じように部品へ分ける
+   */
+  function ocShown(ctx, raw) {
+    const d = deref(ctx, raw);
+    if (!d || !d.get) return false;
+    const list = (o, key) => { const v = dictGet(ctx, o, key); return v instanceof L().PDFArray ? v.asArray() : v ? [o.get(nm(key))] : []; };
+    if (nameOf(dictGet(ctx, d, 'Type')) === 'OCMD') {
+      return !dictGet(ctx, d, 'VE') && !/Off$/.test(nameOf(dictGet(ctx, d, 'P')) || '') && list(d, 'OCGs').every((g) => ocShown(ctx, g));
+    }
+    const use = dictGet(ctx, d, 'Usage');
+    if (use && ['View', 'Print', 'Export'].some((k) => { const u = dictGet(ctx, use, k); return u && nameOf(dictGet(ctx, u, k + 'State')) === 'OFF'; })) return false;
+    const props = dictGet(ctx, deref(ctx, ctx.trailerInfo.Root), 'OCProperties'), conf = props && dictGet(ctx, props, 'D');
+    if (!conf) return true;
+    const has = (key) => list(conf, key).some((g) => g === raw || deref(ctx, g) === d);
+    return !has('OFF') && (nameOf(dictGet(ctx, conf, 'BaseState')) !== 'OFF' || has('ON'));
+  }
+
   /* ---------- 解釈 ---------- */
   const INITIAL = {
     ctm: I, cms: [], clips: [], gs: [], fill: { css: '#000000', ops: [] }, stroke: { css: '#000000', ops: [] },
@@ -238,9 +257,12 @@
     const mc = [];
     let cur = [0, 0];
 
+    // 隠れているかもしれないレイヤーの中身は、背景と同じ扱いで崩さずに残す
+    const veiled = () => !!st.oc && !st.oc.shown;
+    const enter = (name, raw) => (veiled() ? st.oc : { name, raw, shown: ocShown(ctx, raw) });
     const push = (kind, extra) => {
       const leaf = Object.assign({ id: ++leafSeq, kind, st, m: I, order: sink.length, res }, extra);
-      if (st.smask || st.oc) leaf.raster = true;
+      if (st.smask || veiled()) leaf.raster = true;
       sink.push(leaf);
       return leaf;
     };
@@ -256,7 +278,7 @@
       if (arrTok.v.some((t) => t.t === 's' && stringBytes(t.raw).length)) {
         const leaf = push('text', { show: arrTok, tm, after: prevShow });
         // 縦書き・Type3・模様塗りの文字は輪郭を取り出せないため、背景として固定する
-        leaf.fixed = st.font.fixed || !st.fill.css || !!st.smask || !!st.oc;
+        leaf.fixed = st.font.fixed || !st.fill.css || !!st.smask || veiled();
         leaf.raster = false;
         if (st.Tr >= 4) throw new Error('text clip');
         // 直前の文字の幅が分からないと、この文字の位置を決められない
@@ -393,12 +415,13 @@
           // 模様の座標はフォーム基準なので、模様を含むフォームは展開せず 1 部品として扱う
           const pats = dictGet(ctx, formRes || res, 'Pattern');
           const hasPattern = pats && pats.keys && pats.keys().length > 0;
-          if (depth > 8 || hasPattern || st.smask || st.oc || dictGet(ctx, x.dict, 'OC') || (group && (st.fa < 1 || st.sa < 1 || st.bm !== 'Normal'))) {
+          const oc = x.dict.get(nm('OC')) ? enter('OC', x.dict.get(nm('OC'))) : st.oc;
+          if (depth > 8 || hasPattern || st.smask || (oc && !oc.shown) || (group && (st.fa < 1 || st.sa < 1 || st.bm !== 'Normal'))) {
             push('form', { name, raw: rawX, raster: true, box: transformBox(bb, ctm) });
             break;
           }
           const clip = { segs: [['M', bb[0], bb[1]], ['L', bb[2], bb[1]], ['L', bb[2], bb[3]], ['L', bb[0], bb[3]], ['Z']], rule: 'nonzero', ctm };
-          interpret(ctx, streamText(x), formRes || res, { ...st, ctm, cms: st.cms.concat([fm]), clips: st.clips.concat(clip) }, sink, depth + 1);
+          interpret(ctx, streamText(x), formRes || res, { ...st, oc, ctm, cms: st.cms.concat([fm]), clips: st.clips.concat(clip) }, sink, depth + 1);
           break;
         }
 
@@ -430,7 +453,7 @@
         case 'BMC': mc.push(st.oc); break;
         case 'BDC': {
           mc.push(st.oc);
-          if (a[0] && a[0].v === 'OC' && a[1] && a[1].t === 'N') st = { ...st, oc: { name: a[1].v, raw: resRaw(ctx, res, 'Properties', a[1].v) } };
+          if (a[0] && a[0].v === 'OC' && a[1] && a[1].t === 'N') st = { ...st, oc: enter(a[1].v, resRaw(ctx, res, 'Properties', a[1].v)) };
           break;
         }
         case 'EMC': if (mc.length) st = { ...st, oc: mc.pop() }; break;

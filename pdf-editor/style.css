@@ -8,7 +8,7 @@
 @font-face { font-family: "PE Hand"; src: url("fonts/Caveat-Regular.ttf"); font-display: swap; }
 
 @layer app {
-/* PDF 注釈エディター v3.3.0 */
+/* PDF 注釈エディター v3.3.1 */
 :root { --pe-mark: #2563eb; }
 [class*="pe-"][hidden], .pe-ex-grid > [hidden] { display: none; }
 .pe-stage { background: var(--t3-bg-subtle, var(--t3-bg)); }
