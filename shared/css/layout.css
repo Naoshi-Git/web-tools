@@ -1,6 +1,6 @@
 /* CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private. */
 /* ==========================================================================
-   T3 Design System v3.4.0 — Layout (App Shell, Sidebar, Topbar, Right Drawer, Responsive)
+   T3 Design System v3.4.1 — Layout (App Shell, Sidebar, Topbar, Right Drawer, Responsive)
    ========================================================================== */
 
 /* ==========================================================================
@@ -32,6 +32,16 @@
   width: 0;
   min-width: 0;
   border-right-color: transparent;
+}
+
+@media (min-width: 861px) {
+  html.t3-init-sidebar-collapsed .t3-sidebar {
+    width: 0 !important;
+    min-width: 0 !important;
+    border-right-width: 0 !important;
+    overflow: hidden !important;
+    transition: none !important;
+  }
 }
 
 /* Scrollable content area for simple pages (Portal etc.) */
@@ -461,7 +471,7 @@ body.t3-drawer-resizing .t3-floating-popover {
 }
 
 @media (max-width: 960px) {
-  .t3-right-drawer {
+  html:not([data-t3-drawer-collapse-below="720"]) .t3-right-drawer {
     position: fixed;
     top: var(--t3-topbar-h, 48px);
     right: 0;
@@ -470,15 +480,33 @@ body.t3-drawer-resizing .t3-floating-popover {
     box-shadow: var(--t3-shadow-lg);
     z-index: 55;
   }
-  .t3-right-drawer.collapsed {
+  html:not([data-t3-drawer-collapse-below="720"]) .t3-right-drawer.collapsed {
     width: 0 !important;
   }
-  .t3-right-drawer-resizer {
+  html:not([data-t3-drawer-collapse-below="720"]) .t3-right-drawer-resizer {
     display: none;
   }
 }
 
-/* Backdrop for the right drawer when it overlays the stage (<=960px) */
+@media (max-width: 720px) {
+  html[data-t3-drawer-collapse-below="720"] .t3-right-drawer {
+    position: fixed;
+    top: var(--t3-topbar-h, 48px);
+    right: 0;
+    bottom: 0;
+    width: min(320px, 88vw) !important;
+    box-shadow: var(--t3-shadow-lg);
+    z-index: 55;
+  }
+  html[data-t3-drawer-collapse-below="720"] .t3-right-drawer.collapsed {
+    width: 0 !important;
+  }
+  html[data-t3-drawer-collapse-below="720"] .t3-right-drawer-resizer {
+    display: none;
+  }
+}
+
+/* Backdrop for the right drawer when it overlays the stage (<=960px, or <=720px opt-in) */
 .t3-right-drawer-backdrop {
   display: none;
   position: fixed;
@@ -490,7 +518,12 @@ body.t3-drawer-resizing .t3-floating-popover {
   z-index: 50;
 }
 @media (max-width: 960px) {
-  .t3-right-drawer-backdrop.visible {
+  html:not([data-t3-drawer-collapse-below="720"]) .t3-right-drawer-backdrop.visible {
+    display: block;
+  }
+}
+@media (max-width: 720px) {
+  html[data-t3-drawer-collapse-below="720"] .t3-right-drawer-backdrop.visible {
     display: block;
   }
 }

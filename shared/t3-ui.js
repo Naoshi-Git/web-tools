@@ -1,6 +1,6 @@
 // CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private.
 /**
- * Web Tools Unified T3 UI Runtime v3.4.0
+ * Web Tools Unified T3 UI Runtime v3.4.1
  * - Theme management (Light / Dark / System) persisted under `konlab-theme`
  * - Resizable left sidebar (`t3-sidebar-width`) & docked right drawer (`t3-right-drawer-width`)
  * - Compact floating tool settings popover (`data-t3-popover-toggle`) with dynamic right-drawer inset
@@ -13,7 +13,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '3.4.0';
+  const SUITE_VERSION = '3.4.1';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -514,6 +514,15 @@
   const MOBILE_SIDEBAR_MAX = 860;
   const MOBILE_DRAWER_MAX = 960;
 
+  function getDrawerCollapseBreakpoint() {
+    const raw = parseInt(document.documentElement.dataset.t3DrawerCollapseBelow || '', 10);
+    return Number.isFinite(raw) && raw > 0 ? raw : MOBILE_DRAWER_MAX;
+  }
+
+  function isMobileDrawer() {
+    return global.innerWidth <= getDrawerCollapseBreakpoint();
+  }
+
   // Restore the persisted sidebar width as early as possible (before the registry
   // render) so the layout does not jump. The inline <head> script does the same.
   function restoreSavedSidebarWidth() {
@@ -620,7 +629,7 @@
       if (willOpen) {
         // Mutual exclusion on narrow screens: only one overlay surface open at a time.
         closeAllPopovers(false);
-        collapseAllDrawers(true);
+        if (isMobileDrawer()) collapseAllDrawers(true);
       }
       sidebar.classList.toggle('mobile-open', willOpen);
     } else {
@@ -703,6 +712,13 @@
 
     if (!sidebarCtl.bound) {
       sidebarCtl.bound = true;
+      const sbCollapseBelow = parseInt(document.documentElement.dataset.t3SidebarCollapseBelow || '', 10);
+      if (Number.isFinite(sbCollapseBelow) && global.innerWidth <= sbCollapseBelow) {
+        sidebar.classList.add('collapsed');
+      }
+      global.requestAnimationFrame(() => global.requestAnimationFrame(() => {
+        document.documentElement.classList.remove('t3-init-sidebar-collapsed');
+      }));
       let backdrop = document.querySelector('.t3-sidebar-backdrop');
       if (!backdrop) {
         backdrop = document.createElement('div');
@@ -770,7 +786,7 @@
 
   function syncPopoverRightOffset(opts) {
     const drawer = document.querySelector('.t3-right-drawer');
-    if (!drawer || drawer.classList.contains('collapsed') || global.innerWidth <= 960) {
+    if (!drawer || drawer.classList.contains('collapsed') || isMobileDrawer()) {
       document.documentElement.style.setProperty('--t3-popover-right', '14px');
       return;
     }
@@ -785,10 +801,10 @@
     document.documentElement.style.setProperty('--t3-popover-right', `${rightPx}px`);
   }
 
-  // Dim backdrop for the right drawer when it overlays the stage (<=960px).
+  // Dim backdrop for the right drawer when it overlays the stage (<= collapse breakpoint).
   let drawerBackdrop = null;
   function syncDrawerBackdrop() {
-    const anyOpen = global.innerWidth <= MOBILE_DRAWER_MAX &&
+    const anyOpen = isMobileDrawer() &&
       !!document.querySelector('.t3-right-drawer:not(.collapsed)');
     if (!drawerBackdrop) {
       if (!anyOpen) return;
@@ -804,7 +820,7 @@
   }
 
   function closeMobileRightDrawers() {
-    if (global.innerWidth > MOBILE_DRAWER_MAX) return false;
+    if (!isMobileDrawer()) return false;
     const open = document.querySelectorAll('.t3-right-drawer:not(.collapsed)');
     if (!open.length) return false;
     open.forEach((d) => d.classList.add('collapsed'));
@@ -891,7 +907,7 @@
         e.stopPropagation();
         const willOpen = !pop.classList.contains('open');
         closeAllPopovers(false);
-        if (willOpen && global.innerWidth <= 960) {
+        if (willOpen && isMobileDrawer()) {
           collapseAllDrawers(true);
           closeMobileSidebar();
         }
@@ -940,7 +956,7 @@
       }
       btn.addEventListener('click', () => {
         const willOpen = drawer.classList.contains('collapsed');
-        if (willOpen && global.innerWidth <= 960) {
+        if (willOpen && isMobileDrawer()) {
           closeAllPopovers(false);
           closeMobileSidebar();
         }
@@ -988,7 +1004,7 @@
       let startX = 0;
       let startW = 304;
       resizer.addEventListener('pointerdown', (e) => {
-        if (global.innerWidth <= 960) return;
+        if (isMobileDrawer()) return;
         dragging = true;
         startX = e.clientX;
         startW = drawer.getBoundingClientRect().width;
@@ -1079,6 +1095,16 @@
       closeAllPopovers();
     });
 
+    // Close pinned help tooltip first (capture phase so dialog/editor Esc handlers don't also fire)
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
+      if (activeHelpAnchor && helpPinned) {
+        hideHelpTooltip();
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
     // Close modal / help tooltip / popovers / overlay drawers on Esc (one layer at a time)
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
@@ -1162,11 +1188,15 @@
     if (!text) return;
     const title = anchor.getAttribute('data-t3-help-title') || '';
     const tip = ensureHelpTooltip();
+    const dlg = anchor.closest('dialog[open]');
+    const host = dlg && dlg.matches(':modal') ? dlg : document.body;
+    if (tip.parentNode !== host) host.appendChild(tip);
     const titleEl = tip.querySelector('.t3-help-tooltip-title');
     const bodyEl = tip.querySelector('.t3-help-tooltip-body');
 
     if (activeHelpAnchor && activeHelpAnchor !== anchor) {
       activeHelpAnchor.setAttribute('aria-expanded', 'false');
+      activeHelpAnchor.removeAttribute('aria-describedby');
     }
     activeHelpAnchor = anchor;
     helpPinned = pinned;
@@ -1187,11 +1217,13 @@
   function hideHelpTooltip() {
     if (activeHelpAnchor) {
       activeHelpAnchor.setAttribute('aria-expanded', 'false');
+      activeHelpAnchor.removeAttribute('aria-describedby');
     }
     activeHelpAnchor = null;
     helpPinned = false;
     if (helpTooltipEl) {
       helpTooltipEl.classList.remove('open');
+      if (helpTooltipEl.parentNode !== document.body) document.body.appendChild(helpTooltipEl);
     }
   }
 
@@ -1238,6 +1270,10 @@
       if (!btn || helpPinned) return;
       hideHelpTooltip();
     });
+
+    document.addEventListener('close', () => {
+      if (activeHelpAnchor) hideHelpTooltip();
+    }, true);
 
     document.addEventListener('scroll', () => {
       if (activeHelpAnchor) positionHelpTooltip(activeHelpAnchor);

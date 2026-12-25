@@ -1,6 +1,6 @@
 /* CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private. */
 /* ==========================================================================
-   T3 Design System v3.4.0 — Components (Nav, Cards, Controls, Popover, Modal, Tooltips, Portal)
+   T3 Design System v3.4.1 — Components (Nav, Cards, Controls, Popover, Modal, Tooltips, Portal)
    ========================================================================== */
 
 /* ==========================================================================
@@ -1025,7 +1025,7 @@
 }
 
 /* ==========================================================================
-   v3.4.0 Unified Design System:
+   v3.4.1 Unified Design System:
    - Monochrome Solid Brand/App Icons
    - Pixel-Aligned Steppers & Units across all apps
    - Settings Modal canonical row layout
@@ -1255,7 +1255,7 @@
 .t3-help-tooltip {
   position: fixed;
   z-index: 1060;
-  max-width: 260px;
+  max-width: 280px;
   padding: 9px 12px;
   border-radius: 10px;
   border: 1px solid var(--t3-border);
@@ -1287,10 +1287,17 @@
 .t3-help-tooltip-body {
   font-size: 11.5px;
   color: var(--t3-text-secondary);
+  white-space: pre-line;
 }
 
 @media (max-width: 960px) {
-  .t3-floating-popover {
+  html:not([data-t3-drawer-collapse-below="720"]) .t3-floating-popover {
+    right: 14px !important;
+  }
+}
+
+@media (max-width: 720px) {
+  html[data-t3-drawer-collapse-below="720"] .t3-floating-popover {
     right: 14px !important;
   }
 }
@@ -1753,7 +1760,7 @@
 }
 
 /* ==========================================================================
-   v3.4.0 Additions: skip link, sr-only, portal list panel, focus & confirm UI
+   v3.4.1 Additions: skip link, sr-only, portal list panel, focus & confirm UI
    ========================================================================== */
 .t3-skip-link {
   position: fixed;

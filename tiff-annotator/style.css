@@ -1,13 +1,252 @@
 /* App-scoped styles (isolated in @layer app above T3 base/layout/components) */
 @layer app {
 /* ==========================================================================
-   TIFF Annotator v3.4.0 — Component Styles (Built on Web Tools Unified T3 UI v3.4.0)
+   TIFF Annotator v3.4.1 — Component Styles (Built on Web Tools Unified T3 UI v3.4.1)
    ========================================================================== */
 
 :root {
   --t3-header-h: var(--t3-topbar-h, 48px);
   --t3-bg-sidebar: var(--t3-sidebar-bg);
-  --t3-right-drawer-w: 312px;
+  --t3-right-drawer-w: 320px;
+}
+
+.t3-workspace-stage {
+  container-type: inline-size;
+  container-name: ta-stage;
+}
+
+.ta-panel-toggle {
+  gap: 5px;
+  padding: 0 9px;
+}
+
+.ta-panel-toggle.active {
+  background: var(--t3-accent-soft);
+  border-color: var(--t3-accent-ring);
+  color: var(--t3-accent-text, var(--t3-accent));
+}
+
+.ta-panel-toggle.active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--t3-accent-soft) 80%, var(--t3-accent) 12%);
+  border-color: var(--t3-accent);
+  color: var(--t3-accent-text, var(--t3-accent));
+}
+
+.ta-drawer-edge-handle {
+  position: absolute;
+  top: 14px;
+  right: 0;
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 32px;
+  padding: 0 9px 0 7px;
+  border-radius: var(--t3-radius-md) 0 0 var(--t3-radius-md);
+  border: 1px solid var(--t3-border);
+  border-right: none;
+  background: color-mix(in srgb, var(--t3-surface) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--t3-shadow-sm);
+  color: var(--t3-text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.ta-drawer-edge-handle:hover {
+  background: var(--t3-surface-hover);
+  border-color: var(--t3-border-strong);
+  color: var(--t3-text);
+}
+
+.ta-drawer-head {
+  gap: 6px;
+  padding: 8px;
+}
+
+.ta-drawer-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ta-drawer-tabs .t3-seg-btn {
+  padding: 0 4px;
+  font-size: 11.5px;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ta-drawer-close-btn {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+}
+
+#tiffRightDrawer .t3-right-drawer-body {
+  min-height: 0;
+  container-type: inline-size;
+  container-name: ta-drawer-body;
+}
+
+.ta-settings-head {
+  padding: 9px 12px 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--t3-text-secondary);
+  border-bottom: 1px solid var(--t3-border-subtle);
+}
+
+.ta-settings-body {
+  padding: 6px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ta-action-list {
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+@container ta-drawer-body (max-width: 248px) {
+  .ta-settings-body {
+    padding: 6px 8px 8px;
+  }
+  .ta-settings-body .t3-pop-row {
+    gap: 6px;
+  }
+  .ta-settings-body .t3-pop-row-label {
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .ta-settings-body .t3-stepper-wrap {
+    gap: 4px;
+  }
+  .ta-settings-body .t3-stepper {
+    width: 78px;
+  }
+  .ta-settings-body .t3-stepper-btn,
+  .ta-settings-body .t3-stepper button {
+    width: 22px;
+    flex: 0 0 22px;
+  }
+  .ta-settings-body .t3-stepper-unit {
+    width: 18px;
+    flex: 0 0 18px;
+    font-size: 11px;
+  }
+}
+
+.ta-drawer-footer {
+  flex: 0 0 auto;
+  padding: 7px 10px 10px;
+  border-top: 1px solid var(--t3-border);
+  background: var(--t3-sidebar-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ta-drawer-footer-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--t3-text-muted);
+  padding: 0 2px;
+}
+
+.ta-drawer-export-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+/* Global help icon visibility option */
+body.ta-hide-help .t3-help-btn {
+  display: none;
+}
+
+.ta-topbar-help {
+  flex-shrink: 0;
+}
+
+.ta-dock-help-wrap {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: 0 2px;
+}
+
+#zoom-bar .ta-zoom-help.t3-help-btn {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  margin: 0 1px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--t3-text-muted);
+}
+
+#zoom-bar .ta-zoom-help.t3-help-btn:hover,
+#zoom-bar .ta-zoom-help.t3-help-btn:focus-visible,
+#zoom-bar .ta-zoom-help.t3-help-btn[aria-expanded="true"] {
+  background: transparent;
+  color: var(--t3-accent-text, var(--t3-accent));
+}
+
+.ta-card-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ta-action-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ta-action-item > .t3-pop-action-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.ta-action-help {
+  margin-right: 4px;
+}
+
+.ta-shortcuts-card {
+  position: relative;
+}
+
+.ta-shortcuts-help {
+  position: absolute;
+  top: 11px;
+  right: 36px;
+  z-index: 1;
+}
+
+.ta-shortcuts-card .ta-shortcuts-details summary {
+  padding-right: 12px;
+}
+
+.ta-shortcuts-card .ta-shortcuts-details summary > span {
+  padding-right: 48px;
 }
 
 .ta-nav-section {
@@ -106,12 +345,21 @@
   position: absolute;
   left: 14px;
   bottom: 14px;
-  right: 196px;
+  right: 228px;
   z-index: 20;
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.ta-quick-pills-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
   pointer-events: none;
 }
 
@@ -121,6 +369,8 @@
   align-items: center;
   gap: 3px;
   padding: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 100%;
   overflow-x: auto;
   border-radius: var(--t3-radius-md);
@@ -477,12 +727,6 @@
   transition: width 0.18s ease;
 }
 
-.ta-stats-export-bar {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
 /* Breakdown table for multi-image */
 .ta-table-wrap {
   overflow-x: auto;
@@ -801,7 +1045,7 @@
   flex-shrink: 0;
 }
 
-/* Popover disabled action button state */
+/* Disabled action button state */
 .t3-pop-action-row:disabled {
   opacity: 0.42;
   cursor: not-allowed;
@@ -811,18 +1055,23 @@
   background: transparent;
 }
 
-/* Responsive adjustments */
-@media (max-width: 760px) {
-  .ta-file-badge,
-  .ta-topbar-label-hide {
-    display: none !important;
+/* Medium screens: keep docked right drawer compact so canvas stays roomy */
+@media (min-width: 721px) and (max-width: 960px) {
+  :root {
+    --t3-right-drawer-w: 288px;
   }
-  /* Stack the class dock above the floating zoom bar (zoom bar is ~34px tall at bottom: 10px) */
+  #tiffRightDrawer {
+    max-width: min(360px, 42vw);
+  }
+}
+
+/* Stage-width-aware overlay layout (reacts to both viewport & open side panels) */
+@container ta-stage (max-width: 640px) {
   .ta-quick-dock {
     left: 10px;
     right: 10px;
     bottom: 56px;
-    max-width: calc(100vw - 20px);
+    max-width: calc(100% - 20px);
   }
   .ta-quick-pills {
     -webkit-overflow-scrolling: touch;
@@ -831,12 +1080,32 @@
   .ta-quick-pills::-webkit-scrollbar {
     display: none;
   }
-  .ta-coords-pill {
-    display: none;
-  }
   .ta-zoom-float {
     right: 10px;
     bottom: 10px;
+  }
+}
+
+@container ta-stage (max-width: 500px) {
+  .ta-coords-pill {
+    display: none;
+  }
+}
+
+/* Responsive adjustments */
+@media (max-width: 760px) {
+  .ta-file-badge,
+  .ta-topbar-label-hide {
+    display: none !important;
+  }
+  .ta-topbar-help-hide {
+    display: none;
+  }
+}
+
+@media (max-width: 359px) {
+  .ta-panel-toggle-label {
+    display: none;
   }
 }
 }

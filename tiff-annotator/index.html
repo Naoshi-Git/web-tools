@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="ja" data-t3-drawer-collapse-below="960">
+<html lang="ja" data-t3-drawer-collapse-below="720" data-t3-sidebar-collapse-below="1120">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="no-referrer">
-  <script src="../shared/t3-boot.js?v=3.4.0"></script>
+  <script src="../shared/t3-boot.js?v=3.4.1"></script>
   <title>TIFF アノテーター — Web Tools</title>
   <link rel="icon" type="image/png" sizes="96x96" href="../shared/icons/icon-tiff-96.png">
   <link rel="icon" type="image/svg+xml" sizes="any" href="../shared/icons/favicon-tiff.svg">
@@ -20,14 +20,14 @@
   <meta property="og:type" content="website" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preload" href="../shared/apps.json?v=3.4.0" as="fetch" crossorigin>
+  <link rel="preload" href="../shared/apps.json?v=3.4.1" as="fetch" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="../shared/t3-ui.css?v=3.4.0">
-  <link rel="stylesheet" href="style.css?v=3.4.0">
+  <link rel="stylesheet" href="../shared/t3-ui.css?v=3.4.1">
+  <link rel="stylesheet" href="style.css?v=3.4.1">
   <script src="https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.min.js" defer crossorigin="anonymous" integrity="sha384-R/uTz4gxnrlmcJUbowEANYB1bpJ4tsF9iG1G2PHTNQPwWChHBIihwb5fW95Syy1U"></script>
 </head>
-<body data-app-name="TIFF アノテーター" data-app-version="3.4.0">
+<body data-app-name="TIFF アノテーター" data-app-version="3.4.1">
   <!-- Hidden global file input -->
   <input type="file" id="file-input" accept=".tif,.tiff,.png,.jpg,.jpeg,.webp,image/*" multiple hidden>
 
@@ -53,6 +53,7 @@
             <span class="t3-breadcrumb-sep">/</span>
             <span class="t3-breadcrumb-current">TIFF アノテーター</span>
           </nav>
+          <button type="button" class="t3-help-btn ta-topbar-help" data-t3-help-title="TIFF アノテーターの基本操作" data-t3-help="画像上を左クリックで打点、ドラッグで位置を調整します。&#10;右クリックまたは Shift+クリックでマーカー削除、ホイールで拡大・縮小、Space+ドラッグまたは右ドラッグで移動できます。&#10;数字キー（1〜9）でクラス切替ができ、作業内容は自動でローカル保存されます。" aria-label="TIFF アノテーターの基本操作の説明">?</button>
 
           <div id="active-file-badge" class="ta-file-badge hidden">
             <span id="active-file-name"></span>
@@ -81,30 +82,17 @@
               <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/>
             </svg>
           </button>
+          <button type="button" class="t3-help-btn ta-topbar-help-hide" data-t3-help-title="元に戻す・やり直し" data-t3-help="画像ごとに最大100段階まで打点・移動・削除・全消去を取り消せます（Ctrl+Z / Ctrl+Y）。削除されたクラスのマーカーを戻すとクラス定義も自動で復元されます。" aria-label="元に戻す・やり直しの説明">?</button>
 
           <span class="ta-topbar-divider"></span>
 
-          <div class="t3-header-icon-group">
-            <button type="button" class="t3-icon-btn" data-t3-popover-toggle="tiffSettingsPopover" aria-label="マーカー・出力設定" title="マーカー・出力設定">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="21" x2="14" y1="4" y2="4"/>
-                <line x1="10" x2="3" y1="4" y2="4"/>
-                <line x1="21" x2="12" y1="12" y2="12"/>
-                <line x1="8" x2="3" y1="12" y2="12"/>
-                <line x1="21" x2="16" y1="20" y2="20"/>
-                <line x1="12" x2="3" y1="20" y2="20"/>
-                <line x1="14" x2="14" y1="2" y2="6"/>
-                <line x1="8" x2="8" y1="10" y2="14"/>
-                <line x1="16" x2="16" y1="18" y2="22"/>
-              </svg>
-            </button>
-            <button type="button" class="t3-icon-btn" data-t3-drawer-toggle="tiffRightDrawer" aria-label="サイドパネルを開閉" title="サイドパネルを開閉">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect width="18" height="18" x="3" y="3" rx="2"/>
-                <path d="M15 3v18"/>
-              </svg>
-            </button>
-          </div>
+          <button type="button" class="t3-btn t3-btn-sm ta-panel-toggle active" data-t3-drawer-toggle="tiffRightDrawer" aria-label="サイドパネルを開閉" aria-expanded="true" title="画像・統計・クラス・設定パネルを開閉">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="18" height="18" x="3" y="3" rx="2"/>
+              <path d="M15 3v18"/>
+            </svg>
+            <span class="ta-panel-toggle-label">パネル</span>
+          </button>
         </div>
       </header>
 
@@ -141,7 +129,12 @@
 
             <!-- Bottom-Left Compact Active-Class Quick Pill Bar + Coordinates -->
             <div id="quick-class-dock" class="ta-quick-dock hidden">
-              <div id="quick-class-pills" class="ta-quick-pills" role="group" aria-label="アクティブクラス切替"></div>
+              <div class="ta-quick-pills-row">
+                <div id="quick-class-pills" class="ta-quick-pills" role="group" aria-label="アクティブクラス切替"></div>
+                <div class="ta-dock-help-wrap">
+                  <button type="button" class="t3-help-btn" data-t3-help-title="クイッククラス切替と座標" data-t3-help="クリックまたは数字キー（1〜9）で打点するクラスを切り替えられます。各クラスの現在の打点数と、カーソル位置の画像座標（x, y）も表示されます。" aria-label="クイッククラス切替と座標の説明">?</button>
+                </div>
+              </div>
               <div class="ta-coords-pill">
                 <span id="status-point-count">0 点</span>
                 <span class="ta-status-sep"></span>
@@ -155,32 +148,49 @@
               <span id="zoom-val" class="t3-zoom-val">100%</span>
               <button type="button" id="zoom-in-btn" aria-label="拡大" title="拡大 (+)">+</button>
               <button type="button" id="zoom-fit-btn" title="画面にフィット (0)">フィット</button>
+              <button type="button" class="t3-help-btn ta-zoom-help" data-t3-help-title="拡大・縮小とフィット" data-t3-help="−／＋ボタン、マウスホイール、または +／- キーで拡大・縮小できます。「フィット」ボタンまたは 0 キーで画像全体が画面内に収まる倍率へ戻ります。" aria-label="拡大・縮小とフィットの説明">?</button>
             </div>
+
+            <!-- Right-Edge Reopen Tab (shown only when right drawer is collapsed) -->
+            <button type="button" id="drawer-edge-handle" class="ta-drawer-edge-handle hidden" aria-controls="tiffRightDrawer" aria-label="右サイドパネルを開く" title="画像・統計・クラス・設定パネルを開く">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+              <span>パネル</span>
+            </button>
           </div>
         </div>
 
         <!-- Docked Right Side Tab Drawer -->
         <aside id="tiffRightDrawer" class="t3-right-drawer" aria-label="インスペクタパネル">
-          <div class="t3-right-drawer-head">
-            <div class="t3-segmented t3-segmented-block" data-t3-tabs role="tablist" aria-label="パネルタブ">
-              <button type="button" class="t3-seg-btn active" data-tab-target="tabImages" role="tab">
+          <div class="t3-right-drawer-head ta-drawer-head">
+            <div class="t3-segmented t3-segmented-block ta-drawer-tabs" data-t3-tabs role="tablist" aria-label="パネルタブ">
+              <button type="button" class="t3-seg-btn active" data-tab-target="tabImages" role="tab" aria-selected="true" aria-controls="tabImages">
                 <span>画像</span>
                 <span id="tab-image-count" class="ta-tab-count">0</span>
               </button>
-              <button type="button" class="t3-seg-btn" data-tab-target="tabStats" role="tab">
+              <button type="button" class="t3-seg-btn" data-tab-target="tabStats" role="tab" aria-selected="false" aria-controls="tabStats">
                 <span>統計</span>
               </button>
-              <button type="button" class="t3-seg-btn" data-tab-target="tabClasses" role="tab">
+              <button type="button" class="t3-seg-btn" data-tab-target="tabClasses" role="tab" aria-selected="false" aria-controls="tabClasses">
                 <span>クラス</span>
               </button>
+              <button type="button" class="t3-seg-btn" data-tab-target="tabSettings" role="tab" aria-selected="false" aria-controls="tabSettings">
+                <span>設定</span>
+              </button>
             </div>
+            <button type="button" class="t3-icon-btn ta-drawer-close-btn" data-t3-drawer-close aria-label="サイドパネルを閉じる" title="パネルを閉じる">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
           </div>
 
           <div class="t3-right-drawer-body">
             <!-- Tab 1: Images -->
-            <section id="tabImages" class="t3-tab-pane active" aria-label="読み込み画像一覧">
+            <section id="tabImages" class="t3-tab-pane active" role="tabpanel" aria-label="読み込み画像一覧">
               <div class="ta-pane-head">
-                <span class="ta-pane-title">読み込み済み画像 <span class="t3-badge" id="image-count">0</span></span>
+                <span class="ta-pane-title">
+                  <span>読み込み済み画像</span>
+                  <span class="t3-badge" id="image-count">0</span>
+                  <button type="button" class="t3-help-btn" data-t3-help-title="読み込み済み画像" data-t3-help="TIFF（16bit/32bit の自動コントラスト調整対応）・PNG・JPEG・WebP を複数枚まとめて読み込めます。&#10;クリックで画像を切り替え、打点・表示倍率・履歴は画像ごとに独立して管理されます。ローカルキャッシュに自動保存され、×で個別削除、「全クリア」で一括削除できます。" aria-label="読み込み済み画像の説明">?</button>
+                </span>
                 <div class="ta-pane-actions">
                   <button type="button" class="t3-btn t3-btn-sm" id="drawer-add-files-btn">追加</button>
                   <button type="button" class="t3-btn t3-btn-ghost t3-btn-sm hidden" id="clear-all-files-btn" title="すべての画像をクリア">全クリア</button>
@@ -193,10 +203,13 @@
             </section>
 
             <!-- Tab 2: Statistics -->
-            <section id="tabStats" class="t3-tab-pane" aria-label="カウント統計">
+            <section id="tabStats" class="t3-tab-pane" role="tabpanel" aria-label="カウント統計">
               <div class="t3-card">
                 <div class="ta-stats-card-head">
-                  <span class="ta-stats-card-title">現在の画像</span>
+                  <span class="ta-card-title-row">
+                    <span class="ta-stats-card-title">現在の画像</span>
+                    <button type="button" class="t3-help-btn" data-t3-help-title="現在の画像の集計" data-t3-help="いま表示している画像に含まれるマーカーのクラス別件数と割合（%）をリアルタイムで表示します。" aria-label="現在の画像の集計の説明">?</button>
+                  </span>
                   <span class="t3-badge t3-badge-accent" id="stats-current-total">合計 0</span>
                 </div>
                 <div id="stats-current-container" class="ta-stats-bars"></div>
@@ -204,7 +217,10 @@
 
               <div class="t3-card">
                 <div class="ta-stats-card-head">
-                  <span class="ta-stats-card-title">全画像の合計</span>
+                  <span class="ta-card-title-row">
+                    <span class="ta-stats-card-title">全画像の合計</span>
+                    <button type="button" class="t3-help-btn" data-t3-help-title="全画像の合計集計" data-t3-help="読み込み済みのすべての画像を合算した、クラス別の合計件数と割合（%）を表示します。" aria-label="全画像の合計集計の説明">?</button>
+                  </span>
                   <span class="t3-badge" id="stats-all-total">合計 0</span>
                 </div>
                 <div id="stats-all-container" class="ta-stats-bars"></div>
@@ -212,7 +228,10 @@
 
               <div id="multi-stats-table-container" class="t3-card hidden">
                 <div class="ta-stats-card-head">
-                  <span class="ta-stats-card-title">画像別内訳</span>
+                  <span class="ta-card-title-row">
+                    <span class="ta-stats-card-title">画像別内訳</span>
+                    <button type="button" class="t3-help-btn" data-t3-help-title="画像別の内訳表" data-t3-help="2枚以上の画像を読み込んでいるときに、画像×クラス別の件数一覧を表示します。下部の「集計CSV」からそのまま出力できます。" aria-label="画像別内訳の説明">?</button>
+                  </span>
                 </div>
                 <div class="ta-table-wrap">
                   <table id="stats-table" class="ta-stats-table">
@@ -221,35 +240,15 @@
                   </table>
                 </div>
               </div>
-
-              <div class="ta-stats-export-bar">
-                <button type="button" id="stats-export-csv-btn" class="t3-btn t3-btn-block" disabled title="画像×クラス別の件数・割合の集計表をCSVで書き出します" aria-label="集計CSV出力（画像×クラス別の件数・割合）">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                    <polyline points="14 2 14 8 20 8"/>
-                    <line x1="8" y1="13" x2="16" y2="13"/>
-                    <line x1="8" y1="17" x2="16" y2="17"/>
-                  </svg>
-                  <span>集計CSV出力</span>
-                </button>
-                <button type="button" id="stats-export-jpg-btn" class="t3-btn t3-btn-primary t3-btn-block" disabled>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                    <polyline points="7 10 12 15 17 10"/>
-                    <line x1="12" y1="15" x2="12" y2="3"/>
-                  </svg>
-                  <span>JPEG出力</span>
-                </button>
-              </div>
             </section>
 
             <!-- Tab 3: Color Class Manager -->
-            <section id="tabClasses" class="t3-tab-pane" aria-label="カラークラス管理">
+            <section id="tabClasses" class="t3-tab-pane" role="tabpanel" aria-label="カラークラス管理">
               <div class="ta-pane-head">
                 <span class="ta-pane-title">
                   <span>カラークラス</span>
                   <span class="t3-badge" id="class-count-badge">5 / 15</span>
-                  <button type="button" class="t3-help-btn" data-t3-help-title="カラークラス" data-t3-help="色の丸をクリックして色を変更、名前欄をクリックしてラベルを編集できます。数字キー（1〜9）でも素早く切り替えられます。" aria-label="カラークラスの説明">?</button>
+                  <button type="button" class="t3-help-btn" data-t3-help-title="カラークラス" data-t3-help="色の丸をクリックして色を変更、名前欄でラベルを編集できます。&#10;パレットアイコンでプリセット色を選択、目のアイコンで一時非表示、×でクラス削除（Ctrl+Z で復元可能）、「既定色に戻す」で初期の5色へ戻せます。数字キー（1〜9）でも素早く切り替えられます。" aria-label="カラークラスの説明">?</button>
                 </span>
                 <button type="button" id="reset-classes-btn" class="t3-btn t3-btn-ghost t3-btn-sm" title="既定の色と名前に戻す">既定色に戻す</button>
               </div>
@@ -271,12 +270,153 @@
                   <div id="new-class-presets" class="ta-preset-swatches" aria-label="プリセットカラー"></div>
                 </div>
               </div>
+            </section>
+
+            <!-- Tab 4: Marker & Export Settings -->
+            <section id="tabSettings" class="t3-tab-pane" role="tabpanel" aria-label="マーカー・出力設定">
+              <div class="t3-card">
+                <div class="ta-settings-head">マーカー表示</div>
+                <div class="ta-settings-body">
+                  <div class="t3-pop-row">
+                    <div class="t3-pop-row-label">
+                      <label for="radius-input">マーカー半径</label>
+                      <button type="button" class="t3-help-btn" data-t3-help-title="マーカー半径" data-t3-help="画像上に打つ円形マーカーの半径（ピクセル）を設定します。高解像度画像では大きめにすると見やすくなります。" aria-label="マーカー半径の説明">?</button>
+                    </div>
+                    <div class="t3-pop-ctrl">
+                      <div class="t3-stepper-wrap">
+                        <div class="t3-stepper">
+                          <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="半径を減らす">−</button>
+                          <input type="number" id="radius-input" value="10" min="2" max="100" step="1">
+                          <button type="button" class="t3-stepper-btn" data-step="1" aria-label="半径を増やす">+</button>
+                        </div>
+                        <span class="t3-stepper-unit">px</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="t3-pop-row">
+                    <div class="t3-pop-row-label">
+                      <label for="thickness-input">線の太さ</label>
+                      <button type="button" class="t3-help-btn" data-t3-help-title="線の太さ" data-t3-help="マーカーの輪郭線の太さ（ピクセル）を調整します。背景が複雑な画像では太めにすると視認性が上がります。" aria-label="線の太さの説明">?</button>
+                    </div>
+                    <div class="t3-pop-ctrl">
+                      <div class="t3-stepper-wrap">
+                        <div class="t3-stepper">
+                          <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="線の太さを減らす">−</button>
+                          <input type="number" id="thickness-input" value="2" min="1" max="20" step="1">
+                          <button type="button" class="t3-stepper-btn" data-step="1" aria-label="線の太さを増やす">+</button>
+                        </div>
+                        <span class="t3-stepper-unit">px</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="t3-pop-row">
+                    <div class="t3-pop-row-label">
+                      <label for="opacity-input">不透明度</label>
+                      <button type="button" class="t3-help-btn" data-t3-help-title="不透明度" data-t3-help="マーカーの濃さ（10〜100%）を調整します。下げるとマーカー下の細胞・粒子が透けて見えやすくなります。" aria-label="不透明度の説明">?</button>
+                    </div>
+                    <div class="t3-pop-ctrl">
+                      <div class="t3-stepper-wrap">
+                        <div class="t3-stepper">
+                          <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="不透明度を下げる">−</button>
+                          <input type="number" id="opacity-input" value="100" min="10" max="100" step="5">
+                          <button type="button" class="t3-stepper-btn" data-step="1" aria-label="不透明度を上げる">+</button>
+                        </div>
+                        <span class="t3-stepper-unit">%</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="t3-pop-row">
+                    <div class="t3-pop-row-label">
+                      <label for="opt-show-labels">番号・ラベル表示</label>
+                      <button type="button" class="t3-help-btn" data-t3-help-title="番号・ラベル表示" data-t3-help="各クラスの最後に追加したマーカーの横に、そのクラスの現在の合計件数を表示します。密集した領域を見やすくしたいときはオフにできます。" aria-label="番号・ラベル表示の説明">?</button>
+                    </div>
+                    <div class="t3-pop-ctrl">
+                      <label class="t3-switch">
+                        <input type="checkbox" id="opt-show-labels" checked>
+                        <span class="t3-switch-track"></span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="t3-pop-row">
+                    <div class="t3-pop-row-label">
+                      <label for="opt-show-help">解説ヒント（?）を表示</label>
+                      <button type="button" class="t3-help-btn" data-t3-help-title="解説ヒントの表示" data-t3-help="各機能の横にある ? アイコン（ホバーまたはクリックで解説表示）の表示／非表示を切り替えます。" aria-label="解説ヒント表示の説明">?</button>
+                    </div>
+                    <div class="t3-pop-ctrl">
+                      <label class="t3-switch">
+                        <input type="checkbox" id="opt-show-help" checked>
+                        <span class="t3-switch-track"></span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               <div class="t3-card">
+                <div class="ta-settings-head">書き出し設定</div>
+                <div class="ta-settings-body">
+                  <div class="t3-pop-row">
+                    <div class="t3-pop-row-label">
+                      <label for="jpeg-quality-input">JPEG 品質</label>
+                      <button type="button" class="t3-help-btn" data-t3-help-title="JPEG 品質" data-t3-help="書き出すJPEG画像の画質（50〜100%）を指定します。数値が高いほど鮮明ですが、ファイルサイズも大きくなります。" aria-label="JPEG品質の説明">?</button>
+                    </div>
+                    <div class="t3-pop-ctrl">
+                      <div class="t3-stepper-wrap">
+                        <div class="t3-stepper">
+                          <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="JPEG品質を下げる">−</button>
+                          <input type="number" id="jpeg-quality-input" value="95" min="50" max="100" step="5">
+                          <button type="button" class="t3-stepper-btn" data-step="1" aria-label="JPEG品質を上げる">+</button>
+                        </div>
+                        <span class="t3-stepper-unit">%</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="t3-pop-row">
+                    <div class="t3-pop-row-label">
+                      <label for="opt-summary">画像下部に集計バー</label>
+                      <button type="button" class="t3-help-btn" data-t3-help-title="画像下部に集計バー" data-t3-help="オンにすると、JPEG書き出し時に画像の下端へクラス別のカウント集計バーを自動で追記します。" aria-label="画像下部に集計バーの説明">?</button>
+                    </div>
+                    <div class="t3-pop-ctrl">
+                      <label class="t3-switch">
+                        <input type="checkbox" id="opt-summary">
+                        <span class="t3-switch-track"></span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="t3-card">
+                <div class="ta-settings-head">操作</div>
+                <div class="ta-action-list">
+                  <div class="ta-action-item">
+                    <button type="button" id="action-fit-btn" class="t3-pop-action-row" disabled>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+                      <span>フィット表示</span>
+                    </button>
+                    <button type="button" class="t3-help-btn ta-action-help" data-t3-help-title="フィット表示" data-t3-help="表示中の画像がキャンバス中央に全体収まる倍率へ戻します（0 キーでも実行できます）。" aria-label="フィット表示の説明">?</button>
+                  </div>
+                  <div class="ta-action-item">
+                    <button type="button" id="action-clear-markers-btn" class="t3-pop-action-row danger" disabled>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                      <span>現画像のマーカー全消去</span>
+                    </button>
+                    <button type="button" class="t3-help-btn ta-action-help" data-t3-help-title="現画像のマーカー全消去" data-t3-help="現在表示中の画像のマーカーだけをすべて消去します。ほかの画像の打点には影響せず、Ctrl+Z で元に戻せます。" aria-label="現画像のマーカー全消去の説明">?</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="t3-card ta-shortcuts-card">
+                <button type="button" class="t3-help-btn ta-shortcuts-help" data-t3-help-title="ショートカット一覧" data-t3-help="キーボードとマウスで使える操作ショートカットの一覧を開閉して確認できます。" aria-label="ショートカット一覧の説明">?</button>
                 <details class="ta-shortcuts-details">
                   <summary>
                     <span>ショートカット一覧</span>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                   </summary>
                   <div class="ta-shortcuts-list">
                     <div class="ta-shortcut-item">
@@ -312,168 +452,45 @@
               </div>
             </section>
           </div>
+
+          <div class="ta-drawer-footer">
+            <div class="ta-drawer-footer-head">
+              <span>書き出し</span>
+              <button type="button" class="t3-help-btn" data-t3-help-title="書き出し（CSV・JPEG）" data-t3-help="・集計CSV: 画像×クラス別の件数と割合（UTF-8 BOM付・Excel対応）&#10;・JPEG出力: 表示中のマーカーを合成したフル解像度画像&#10;・JPEG一括出力: 複数画像を連続保存（設定タブの品質と集計バーを反映）" aria-label="書き出しの説明">?</button>
+            </div>
+            <div class="ta-drawer-export-row">
+              <button type="button" id="export-csv-btn" class="t3-btn t3-btn-sm" disabled title="画像×クラス別の件数・割合の集計表をCSVで書き出します" aria-label="集計CSV出力（画像×クラス別の件数・割合）">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                  <line x1="8" y1="13" x2="16" y2="13"/>
+                  <line x1="8" y1="17" x2="16" y2="17"/>
+                </svg>
+                <span>集計CSV</span>
+              </button>
+              <button type="button" id="export-jpg-btn" class="t3-btn t3-btn-primary t3-btn-sm" disabled>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                <span>JPEG出力</span>
+              </button>
+            </div>
+            <button type="button" id="export-all-jpg-btn" class="t3-btn t3-btn-sm t3-btn-block hidden" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="14" height="14" x="8" y="8" rx="2"/>
+                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+              </svg>
+              <span id="export-all-jpg-label">JPEG一括出力</span>
+            </button>
+          </div>
         </aside>
       </main>
     </div>
   </div>
 
-  <!-- Compact Floating Settings Popover (Top-Right T3 Parameter Form) -->
-  <div id="tiffSettingsPopover" class="t3-floating-popover" role="dialog" aria-label="マーカー・出力設定">
-    <div class="t3-popover-head">
-      <span class="t3-popover-title">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="21" x2="14" y1="4" y2="4"/>
-          <line x1="10" x2="3" y1="4" y2="4"/>
-          <line x1="21" x2="12" y1="12" y2="12"/>
-          <line x1="8" x2="3" y1="12" y2="12"/>
-          <line x1="21" x2="16" y1="20" y2="20"/>
-          <line x1="12" x2="3" y1="20" y2="20"/>
-          <line x1="14" x2="14" y1="2" y2="6"/>
-          <line x1="8" x2="8" y1="10" y2="14"/>
-          <line x1="16" x2="16" y1="18" y2="22"/>
-        </svg>
-        <span>マーカー・出力設定</span>
-      </span>
-      <button type="button" class="t3-icon-btn" data-t3-popover-close aria-label="閉じる">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-      </button>
-    </div>
-
-    <div class="t3-popover-body">
-      <div class="t3-pop-section">
-        <div class="t3-pop-section-label">マーカー表示</div>
-
-        <div class="t3-pop-row">
-          <div class="t3-pop-row-label">
-            <label for="radius-input">マーカー半径</label>
-            <button type="button" class="t3-help-btn" data-t3-help-title="マーカー半径" data-t3-help="画像上に打つ円形マーカーの半径（ピクセル）を設定します。高解像度画像では大きめにすると見やすくなります。" aria-label="マーカー半径の説明">?</button>
-          </div>
-          <div class="t3-pop-ctrl">
-            <div class="t3-stepper-wrap">
-              <div class="t3-stepper">
-                <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="半径を減らす">−</button>
-                <input type="number" id="radius-input" value="10" min="2" max="100" step="1">
-                <button type="button" class="t3-stepper-btn" data-step="1" aria-label="半径を増やす">+</button>
-              </div>
-              <span class="t3-stepper-unit">px</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="t3-pop-row">
-          <div class="t3-pop-row-label">
-            <label for="thickness-input">線の太さ</label>
-            <button type="button" class="t3-help-btn" data-t3-help-title="線の太さ" data-t3-help="マーカーの輪郭線の太さ（ピクセル）を調整します。背景が複雑な画像では太めにすると視認性が上がります。" aria-label="線の太さの説明">?</button>
-          </div>
-          <div class="t3-pop-ctrl">
-            <div class="t3-stepper-wrap">
-              <div class="t3-stepper">
-                <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="線の太さを減らす">−</button>
-                <input type="number" id="thickness-input" value="2" min="1" max="20" step="1">
-                <button type="button" class="t3-stepper-btn" data-step="1" aria-label="線の太さを増やす">+</button>
-              </div>
-              <span class="t3-stepper-unit">px</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="t3-pop-row">
-          <div class="t3-pop-row-label">
-            <label for="opacity-input">不透明度</label>
-            <button type="button" class="t3-help-btn" data-t3-help-title="不透明度" data-t3-help="マーカーの濃さ（10〜100%）を調整します。下げるとマーカー下の細胞・粒子が透けて見えやすくなります。" aria-label="不透明度の説明">?</button>
-          </div>
-          <div class="t3-pop-ctrl">
-            <div class="t3-stepper-wrap">
-              <div class="t3-stepper">
-                <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="不透明度を下げる">−</button>
-                <input type="number" id="opacity-input" value="100" min="10" max="100" step="5">
-                <button type="button" class="t3-stepper-btn" data-step="1" aria-label="不透明度を上げる">+</button>
-              </div>
-              <span class="t3-stepper-unit">%</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="t3-pop-row">
-          <div class="t3-pop-row-label">
-            <label for="opt-show-labels">番号・ラベル表示</label>
-            <button type="button" class="t3-help-btn" data-t3-help-title="番号・ラベル表示" data-t3-help="各クラスの最後に追加したマーカーの横に、そのクラスの現在の合計件数を表示します。密集した領域を見やすくしたいときはオフにできます。" aria-label="番号・ラベル表示の説明">?</button>
-          </div>
-          <div class="t3-pop-ctrl">
-            <label class="t3-switch">
-              <input type="checkbox" id="opt-show-labels" checked>
-              <span class="t3-switch-track"></span>
-            </label>
-          </div>
-        </div>
-      </div>
-
-      <div class="t3-pop-section">
-        <div class="t3-pop-section-label">書き出し設定</div>
-
-        <div class="t3-pop-row">
-          <div class="t3-pop-row-label">
-            <label for="jpeg-quality-input">JPEG 品質</label>
-            <button type="button" class="t3-help-btn" data-t3-help-title="JPEG 品質" data-t3-help="書き出すJPEG画像の画質（50〜100%）を指定します。数値が高いほど鮮明ですが、ファイルサイズも大きくなります。" aria-label="JPEG品質の説明">?</button>
-          </div>
-          <div class="t3-pop-ctrl">
-            <div class="t3-stepper-wrap">
-              <div class="t3-stepper">
-                <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="JPEG品質を下げる">−</button>
-                <input type="number" id="jpeg-quality-input" value="95" min="50" max="100" step="5">
-                <button type="button" class="t3-stepper-btn" data-step="1" aria-label="JPEG品質を上げる">+</button>
-              </div>
-              <span class="t3-stepper-unit">%</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="t3-pop-row">
-          <div class="t3-pop-row-label">
-            <label for="opt-summary">画像下部に集計バー</label>
-            <button type="button" class="t3-help-btn" data-t3-help-title="画像下部に集計バー" data-t3-help="オンにすると、JPEG書き出し時に画像の下端へクラス別のカウント集計バーを自動で追記します。" aria-label="画像下部に集計バーの説明">?</button>
-          </div>
-          <div class="t3-pop-ctrl">
-            <label class="t3-switch">
-              <input type="checkbox" id="opt-summary">
-              <span class="t3-switch-track"></span>
-            </label>
-          </div>
-        </div>
-      </div>
-
-      <div class="t3-pop-section">
-        <div class="t3-pop-section-label">クイックアクション</div>
-
-        <button type="button" id="pop-fit-btn" class="t3-pop-action-row">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
-          <span>フィット表示</span>
-        </button>
-
-        <button type="button" id="pop-clear-markers-btn" class="t3-pop-action-row danger">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-          <span>現画像のマーカー全消去</span>
-        </button>
-
-        <button type="button" id="pop-export-btn" class="t3-pop-action-row">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span>JPEG出力（現画像）</span>
-        </button>
-
-        <button type="button" id="pop-export-all-btn" class="t3-pop-action-row">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-          <span>JPEG一括出力</span>
-        </button>
-
-        <button type="button" id="pop-export-csv-btn" class="t3-pop-action-row" title="画像×クラス別の件数・割合の集計表をCSVで書き出します">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
-          <span>集計CSV出力（件数・割合）</span>
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <script src="../shared/t3-ui.js?v=3.4.0"></script>
-  <script defer src="script.js?v=3.4.0"></script>
+  <script src="../shared/t3-ui.js?v=3.4.1"></script>
+  <script defer src="script.js?v=3.4.1"></script>
 </body>
 </html>

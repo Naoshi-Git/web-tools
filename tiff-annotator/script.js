@@ -1,5 +1,5 @@
 /**
- * TIFF Annotator v3.4.0 — Web Tools
+ * TIFF Annotator v3.4.1 — Web Tools
  * - 60fps HiDPI Canvas renderer with KonLabT3.createLRUMap(12) bitmap cache & rAF dirty-flag scheduler
  * - Multi-image workflow with per-image markers, view transform, and Undo/Redo history
  * - Fully editable color classes (native color picker + preset swatches, inline label, visibility toggle, add/delete)
@@ -16,7 +16,7 @@
   const PREFS_KEY = 'tiff-annotator-prefs-v2';
   const SESSION_CACHE_KEY = 'tiff-annotator-session-v2';
   const QUICK_STATE_KEY = 'tiff-annotator-quick-state-v1';
-  const APP_VERSION = '3.4.0';
+  const APP_VERSION = '3.4.1';
   const TIFF_DECODE_ERROR = 'TIFF画像のデコードに失敗しました（破損または未対応の形式です）。';
   const MAX_SESSION_BLOB_BYTES = 40 * 1024 * 1024; // 40 MB total blob budget
   const SESSION_SAVE_DEBOUNCE_MS = 800;
@@ -73,19 +73,8 @@
     zoomFitBtn: document.getElementById('zoom-fit-btn'),
     zoomVal: document.getElementById('zoom-val'),
 
-    // Floating Settings Popover
-    settingsPopover: document.getElementById('tiffSettingsPopover'),
-    radiusInput: document.getElementById('radius-input'),
-    thicknessInput: document.getElementById('thickness-input'),
-    opacityInput: document.getElementById('opacity-input'),
-    optShowLabels: document.getElementById('opt-show-labels'),
-    jpegQualityInput: document.getElementById('jpeg-quality-input'),
-    optSummary: document.getElementById('opt-summary'),
-    popFitBtn: document.getElementById('pop-fit-btn'),
-    popClearMarkersBtn: document.getElementById('pop-clear-markers-btn'),
-    popExportBtn: document.getElementById('pop-export-btn'),
-    popExportAllBtn: document.getElementById('pop-export-all-btn'),
-    popExportCsvBtn: document.getElementById('pop-export-csv-btn'),
+    // Drawer reopen edge handle
+    drawerEdgeHandle: document.getElementById('drawer-edge-handle'),
 
     // Docked Right Drawer
     rightDrawer: document.getElementById('tiffRightDrawer'),
@@ -103,8 +92,6 @@
     statsAllContainer: document.getElementById('stats-all-container'),
     multiStatsTableContainer: document.getElementById('multi-stats-table-container'),
     statsTable: document.getElementById('stats-table'),
-    statsExportCsvBtn: document.getElementById('stats-export-csv-btn'),
-    statsExportJpgBtn: document.getElementById('stats-export-jpg-btn'),
 
     // Tab 3: Class Manager
     classCountBadge: document.getElementById('class-count-badge'),
@@ -113,7 +100,24 @@
     newColorPicker: document.getElementById('new-color-picker'),
     newClassName: document.getElementById('new-class-name'),
     confirmAddColorBtn: document.getElementById('confirm-add-color-btn'),
-    newClassPresets: document.getElementById('new-class-presets')
+    newClassPresets: document.getElementById('new-class-presets'),
+
+    // Tab 4: Settings & Actions
+    radiusInput: document.getElementById('radius-input'),
+    thicknessInput: document.getElementById('thickness-input'),
+    opacityInput: document.getElementById('opacity-input'),
+    optShowLabels: document.getElementById('opt-show-labels'),
+    optShowHelp: document.getElementById('opt-show-help'),
+    jpegQualityInput: document.getElementById('jpeg-quality-input'),
+    optSummary: document.getElementById('opt-summary'),
+    actionFitBtn: document.getElementById('action-fit-btn'),
+    actionClearMarkersBtn: document.getElementById('action-clear-markers-btn'),
+
+    // Drawer Export Footer
+    exportCsvBtn: document.getElementById('export-csv-btn'),
+    exportJpgBtn: document.getElementById('export-jpg-btn'),
+    exportAllJpgBtn: document.getElementById('export-all-jpg-btn'),
+    exportAllJpgLabel: document.getElementById('export-all-jpg-label')
   };
 
   const ctx = dom.canvas.getContext('2d', { alpha: true });
@@ -155,6 +159,7 @@
     opacity: 100,
     textSize: 16,
     showLabels: true,
+    showHelp: true,
     jpegQuality: 95,
     exportWithSummary: false
   };
@@ -203,6 +208,7 @@
   let quickSaveQueued = false;
   let sessionCleared = false;
   let skippedLargeNotified = false;
+  let isExportingBatch = false;
   const bitmapErrorNotified = new Set();
 
   // =========================================================================
@@ -261,35 +267,25 @@
     }));
   }
 
-  function closePopover(popEl) {
-    if (!popEl) return;
-    const hadFocus = popEl.contains(document.activeElement);
-    popEl.classList.remove('open');
-    popEl.setAttribute('inert', '');
-    popEl.inert = true;
-    const btn = document.querySelector(`[data-t3-popover-toggle="${popEl.id}"]`);
-    if (btn) {
-      btn.classList.remove('active');
-      btn.setAttribute('aria-expanded', 'false');
-      if (hadFocus && typeof btn.focus === 'function') {
-        btn.focus();
-      }
-    }
-    if (window.KonLabT3 && typeof window.KonLabT3.hideHelpTooltip === 'function') {
+  // =========================================================================
+  // Preferences Persistence (localStorage: tiff-annotator-prefs-v2)
+  // =========================================================================
+  function applyHelpVisibility() {
+    document.body.classList.toggle('ta-hide-help', !state.showHelp);
+    if (!state.showHelp && window.KonLabT3 && typeof window.KonLabT3.hideHelpTooltip === 'function') {
       window.KonLabT3.hideHelpTooltip();
     }
   }
 
-  // =========================================================================
-  // Preferences Persistence (localStorage: tiff-annotator-prefs-v2)
-  // =========================================================================
   function syncSettingsControls() {
     dom.radiusInput.value = String(state.radius);
     dom.thicknessInput.value = String(state.thickness);
     dom.opacityInput.value = String(state.opacity);
     dom.optShowLabels.checked = state.showLabels;
+    if (dom.optShowHelp) dom.optShowHelp.checked = state.showHelp;
     dom.jpegQualityInput.value = String(state.jpegQuality);
     dom.optSummary.checked = state.exportWithSummary;
+    applyHelpVisibility();
   }
 
   function loadPrefs() {
@@ -320,6 +316,7 @@
         if (Number.isFinite(prefs.opacity)) state.opacity = clamp(Math.round(prefs.opacity), 10, 100);
         if (Number.isFinite(prefs.textSize)) state.textSize = clamp(Math.round(prefs.textSize), 10, 60);
         if (typeof prefs.showLabels === 'boolean') state.showLabels = prefs.showLabels;
+        if (typeof prefs.showHelp === 'boolean') state.showHelp = prefs.showHelp;
         if (Number.isFinite(prefs.jpegQuality)) state.jpegQuality = clamp(Math.round(prefs.jpegQuality), 50, 100);
         if (typeof prefs.exportWithSummary === 'boolean') state.exportWithSummary = prefs.exportWithSummary;
       }
@@ -341,6 +338,7 @@
           opacity: state.opacity,
           textSize: state.textSize,
           showLabels: state.showLabels,
+          showHelp: state.showHelp,
           jpegQuality: state.jpegQuality,
           exportWithSummary: state.exportWithSummary
         })
@@ -1597,12 +1595,29 @@
     updateCursor();
   }
 
+  function syncActionButtons() {
+    const file = getActiveFile();
+    const hasFiles = state.files.length > 0;
+    const isMulti = state.files.length > 1;
+
+    dom.actionFitBtn.disabled = !file;
+    dom.actionClearMarkersBtn.disabled = !file || file.annotations.length === 0;
+    dom.exportCsvBtn.disabled = !hasFiles;
+    dom.exportJpgBtn.disabled = !file;
+    dom.exportAllJpgBtn.classList.toggle('hidden', !isMulti);
+    dom.exportAllJpgBtn.disabled = !isMulti || isExportingBatch;
+    dom.exportAllJpgLabel.textContent = isMulti
+      ? `JPEG一括出力 (${state.files.length}枚)`
+      : 'JPEG一括出力';
+  }
+
   function updateDynamicCountsUI() {
     updateFileListUI();
     updateQuickClassBar();
     updateStatsUI();
     syncClassManagerCounts();
     updateCoordsPill();
+    syncActionButtons();
   }
 
   function updateWorkspaceVisibility() {
@@ -1616,13 +1631,7 @@
     dom.clearAllFilesBtn.classList.toggle('hidden', !hasFiles);
     dom.fileListEmpty.classList.toggle('hidden', hasFiles);
 
-    dom.popFitBtn.disabled = !file;
-    dom.popClearMarkersBtn.disabled = !file;
-    dom.popExportBtn.disabled = !file;
-    dom.popExportAllBtn.disabled = !hasFiles;
-    dom.popExportCsvBtn.disabled = !hasFiles;
-    dom.statsExportCsvBtn.disabled = !hasFiles;
-    dom.statsExportJpgBtn.disabled = !file;
+    syncActionButtons();
 
     if (file) {
       dom.activeFileName.textContent = file.originalName;
@@ -2415,11 +2424,13 @@
   }
 
   async function handleExportAll() {
+    if (isExportingBatch) return;
     if (state.files.length === 0) {
       notify('画像が読み込まれていません', 'warn');
       return;
     }
-    dom.popExportAllBtn.disabled = true;
+    isExportingBatch = true;
+    dom.exportAllJpgBtn.disabled = true;
     notify(`${state.files.length} 件のJPEGを一括書き出し中...`, 'info');
     try {
       for (let i = 0; i < state.files.length; i++) {
@@ -2430,7 +2441,8 @@
       }
       notify(`${state.files.length} 件のJPEGを書き出しました`, 'success');
     } finally {
-      dom.popExportAllBtn.disabled = state.files.length === 0;
+      isExportingBatch = false;
+      dom.exportAllJpgBtn.disabled = state.files.length <= 1;
     }
   }
 
@@ -2782,8 +2794,11 @@
       return;
     }
 
-    // Space for pan
+    // Space for pan (do not hijack native button/link/summary/tab activation)
     if (e.code === 'Space' && !e.repeat) {
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('button, a, summary, [role="tab"], [role="button"]')) {
+        return;
+      }
       e.preventDefault();
       interaction.spacePressed = true;
       updateCursor();
@@ -2895,7 +2910,7 @@
   dom.undoBtn.addEventListener('click', undo);
   dom.redoBtn.addEventListener('click', redo);
 
-  // Floating Settings Popover steppers & toggles
+  // Right drawer settings steppers & toggles
   dom.radiusInput.addEventListener('input', () => {
     const v = parseInt(dom.radiusInput.value, 10);
     if (!Number.isFinite(v)) return;
@@ -2926,6 +2941,22 @@
     scheduleRender();
   });
 
+  if (dom.optShowHelp) {
+    dom.optShowHelp.addEventListener('change', () => {
+      state.showHelp = dom.optShowHelp.checked;
+      applyHelpVisibility();
+      savePrefs();
+    });
+  }
+
+  if (dom.rightDrawer) {
+    dom.rightDrawer.addEventListener('t3:tabchange', () => {
+      if (window.KonLabT3 && typeof window.KonLabT3.hideHelpTooltip === 'function') {
+        window.KonLabT3.hideHelpTooltip();
+      }
+    });
+  }
+
   dom.jpegQualityInput.addEventListener('input', () => {
     const v = parseInt(dom.jpegQualityInput.value, 10);
     if (!Number.isFinite(v)) return;
@@ -2950,40 +2981,12 @@
     input.addEventListener('blur', sync);
   });
 
-  // Floating Settings Popover quick actions
-  dom.popFitBtn.addEventListener('click', () => {
-    fitView();
-    closePopover(dom.settingsPopover);
-  });
-  dom.popClearMarkersBtn.addEventListener('click', () => {
-    clearActiveFileMarkers();
-    closePopover(dom.settingsPopover);
-  });
-  dom.popExportBtn.addEventListener('click', () => {
-    closePopover(dom.settingsPopover);
-    handleExportSingle();
-  });
-  dom.popExportAllBtn.addEventListener('click', () => {
-    closePopover(dom.settingsPopover);
-    handleExportAll();
-  });
-  dom.popExportCsvBtn.addEventListener('click', () => {
-    closePopover(dom.settingsPopover);
-    handleExportCsv();
-  });
-
-  // Close floating settings popover on outside click
-  document.addEventListener('click', (e) => {
-    if (!dom.settingsPopover.classList.contains('open')) return;
-    if (e.target.closest('#tiffSettingsPopover') || e.target.closest('[data-t3-popover-toggle="tiffSettingsPopover"]')) {
-      return;
-    }
-    closePopover(dom.settingsPopover);
-  });
-
-  // Stats tab direct export buttons
-  dom.statsExportCsvBtn.addEventListener('click', handleExportCsv);
-  dom.statsExportJpgBtn.addEventListener('click', handleExportSingle);
+  // Right drawer settings actions & persistent export footer
+  dom.actionFitBtn.addEventListener('click', () => fitView());
+  dom.actionClearMarkersBtn.addEventListener('click', clearActiveFileMarkers);
+  dom.exportCsvBtn.addEventListener('click', handleExportCsv);
+  dom.exportJpgBtn.addEventListener('click', handleExportSingle);
+  dom.exportAllJpgBtn.addEventListener('click', handleExportAll);
 
   // Class Manager add & reset
   dom.resetClassesBtn.addEventListener('click', resetDefaultClasses);
@@ -3036,30 +3039,94 @@
   // =========================================================================
   // Boot Initialization
   // =========================================================================
+  const DRAWER_COLLAPSE_BELOW = parseInt(document.documentElement.dataset.t3DrawerCollapseBelow || '720', 10) || 720;
+  let userClosedRightDrawer = false;
+
+  function syncDrawerEdgeHandle() {
+    if (!dom.rightDrawer || !dom.drawerEdgeHandle) return;
+    dom.drawerEdgeHandle.classList.toggle('hidden', !dom.rightDrawer.classList.contains('collapsed'));
+  }
+
   function collapseRightDrawer() {
     if (!dom.rightDrawer) return;
+    const btn = document.querySelector('[data-t3-drawer-toggle="tiffRightDrawer"]');
+    if (dom.rightDrawer.contains(document.activeElement) && btn && typeof btn.focus === 'function') {
+      btn.focus({ preventScroll: true });
+    }
     dom.rightDrawer.classList.add('collapsed');
     dom.rightDrawer.setAttribute('inert', '');
     dom.rightDrawer.inert = true;
-    const btn = document.querySelector('[data-t3-drawer-toggle="tiffRightDrawer"]');
     if (btn) {
       btn.classList.remove('active');
       btn.setAttribute('aria-expanded', 'false');
     }
+    syncDrawerEdgeHandle();
+  }
+
+  function openRightDrawer() {
+    if (!dom.rightDrawer) return;
+    dom.rightDrawer.classList.remove('collapsed');
+    dom.rightDrawer.removeAttribute('inert');
+    dom.rightDrawer.inert = false;
+    const btn = document.querySelector('[data-t3-drawer-toggle="tiffRightDrawer"]');
+    if (btn) {
+      btn.classList.add('active');
+      btn.setAttribute('aria-expanded', 'true');
+    }
+    syncDrawerEdgeHandle();
+    window.dispatchEvent(new Event('resize'));
   }
 
   function initRightDrawerDefaultState() {
     if (!dom.rightDrawer) return;
-    if (window.innerWidth <= 960) collapseRightDrawer();
+    if (window.innerWidth <= DRAWER_COLLAPSE_BELOW) collapseRightDrawer();
+    else syncDrawerEdgeHandle();
 
-    // Desktop -> mobile resize: fold the drawer instead of leaving it covering the canvas.
+    // Keep the right-edge reopen tab synchronized with drawer collapsed state.
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(syncDrawerEdgeHandle).observe(dom.rightDrawer, {
+        attributes: true,
+        attributeFilter: ['class']
+      });
+    }
+
+    if (dom.drawerEdgeHandle) {
+      dom.drawerEdgeHandle.addEventListener('click', () => {
+        userClosedRightDrawer = false;
+        const toggleBtn = document.querySelector('[data-t3-drawer-toggle="tiffRightDrawer"]');
+        if (toggleBtn) toggleBtn.click();
+        else openRightDrawer();
+      });
+    }
+
+    // Track explicit user close/open so widening auto-reopens unless the user closed the docked drawer.
+    document.addEventListener('click', (e) => {
+      const toggle = e.target.closest('[data-t3-drawer-toggle="tiffRightDrawer"]');
+      const closeBtn = e.target.closest('#tiffRightDrawer [data-t3-drawer-close]');
+      if (!toggle && !closeBtn) return;
+      queueMicrotask(() => {
+        const isCollapsed = dom.rightDrawer.classList.contains('collapsed');
+        if (!isCollapsed) {
+          userClosedRightDrawer = false;
+        } else if (window.innerWidth > DRAWER_COLLAPSE_BELOW) {
+          userClosedRightDrawer = true;
+        }
+      });
+    });
+
+    // Fold on narrow viewports; auto-reopen when widening unless explicitly closed by the user.
     if (typeof window.matchMedia === 'function') {
-      const mq = window.matchMedia('(max-width: 960px)');
-      const onChange = (ev) => { if (ev.matches) collapseRightDrawer(); };
+      const mq = window.matchMedia(`(max-width: ${DRAWER_COLLAPSE_BELOW}px)`);
+      const onChange = (ev) => {
+        if (ev.matches) {
+          collapseRightDrawer();
+        } else if (!userClosedRightDrawer) {
+          openRightDrawer();
+        }
+      };
       if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
       else if (typeof mq.addListener === 'function') mq.addListener(onChange);
     }
-
   }
 
   async function init() {

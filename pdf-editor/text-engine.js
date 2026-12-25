@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 文字エンジン v3.4.0 */
+/* PDF 注釈エディター 文字エンジン v3.4.1 */
 /*
  * 文字の読み取り（行・書式）、組み直し、折り返し、同梱フォントの読み込みを受け持つ。
  * 書式は 1 文字ごとに { src, f, b, i, u, s, hl, color, size } で持つ。
@@ -226,16 +226,18 @@
   const onPlate = (color, plate) => luminance(color) > luminance(plate) + 0.25;
   /** 文字が塗り leaf に載っているか。明るい塗りは、角丸で濃い文字のもの（このツールが作る形）だけを塗りとみなす */
   const rides = (color, leaf) => { const c = leaf.st.fill.css; return onPlate(color, c) || (color === '#18181b' && luminance(c) > 0.5 && leaf.segs.some((s) => s[0] === 'C')); };
-  function decorKind(l, b, line) {
+  function decorKind(l, b, line, singleLine = true) {
     if (l.kind !== 'path' || l.raster || !b || b[2] <= line.x + 0.5 || b[0] >= line.x1 - 0.5) return null;
     const e = line.size, y = (b[1] + b[3]) / 2 - line.y, h = b[3] - b[1];
     if (M.thinH(b) && h < Math.max(3, 0.3 * e)) return y > -0.42 * e && y < 0.14 * e ? 'u' : y >= 0.14 * e && y < 0.55 * e ? 's' : null;
     const c = l.st.fill.css;
-    if (l.fill && c && c !== M.WHITE && h > 0.85 * e && h < 2.4 * e && y > 0 && y < 0.75 * e && M.isContainer(l, b)) {
+    const sharpFull = singleLine && !l.segs.some((s) => s[0] === 'C') && b[0] <= line.x - 0.35 * e && b[2] >= line.x1 + 0.35 * e;
+    if (l.fill && !l.stroke && !sharpFull && c && c !== M.WHITE && h > 0.85 * e && h < 2.4 * e && y > 0 && y < 0.75 * e && M.isContainer(l, b)) {
       const on = line.items.filter((i) => { const m = (i.x + i.x1) / 2; return m > b[0] && m < b[2]; });
       if (on.length && on.every((i) => rides(i.st.color, l))) return 'fl';
     }
-    if (l.fill && !l.stroke && c && c !== M.WHITE && luminance(c) > 0.62 && h > 0.6 * e && h < 1.8 * e && y > 0 && y < 0.75 * e && l.segs.length <= 6) return 'hl';
+    const fullHl = singleLine && b[0] <= line.x - 0.2 * e && b[2] >= line.x1 + 0.2 * e;
+    if (l.fill && !l.stroke && !fullHl && c && c !== M.WHITE && luminance(c) > 0.62 && h > 0.6 * e && h < 1.8 * e && y > 0 && y < 0.75 * e && l.segs.length <= 6) return 'hl';
     return null;
   }
 
@@ -285,7 +287,7 @@
       ln.decor = [];
       for (const l of obj.leaves) {
         const b = l.chars ? null : M.leafBox(l);
-        const t = b && decorKind(l, b, ln);
+        const t = b && decorKind(l, b, ln, lines.length === 1);
         if (t) ln.decor.push({ t, l, b });
       }
       // 編集欄に出す文字。離れた英単語の間には仮の空白（join: true）を挟む
@@ -491,7 +493,7 @@
   }
 
   /** 1行の編集。変わった部分に重なる leaf だけ組み直し、右側は幅の差だけずらす */
-  async function editLine(obj, line, next, likes, plates) {
+  async function editLine(obj, line, next, likes, plates, boxIds) {
     const old = line.chars;
     const redo = new Set();
     for (const t of DECOR) {
@@ -532,6 +534,7 @@
         if (drop.has(l.id)) { if (l === from.leaf) leaves.push(...made.leaves); continue; }
         if (right.has(l.id)) { leaves.push(shift(l)); continue; }
         const b = !l.chars && M.leafBox(l);
+        if (boxIds && boxIds.has(l.id)) { leaves.push(l); continue; }
         const inLine = b && b[1] < line.y + line.size && b[3] > line.y - 0.45 * line.size && b[3] - b[1] < line.size * 2;
         if (!inLine) { leaves.push(l); continue; }
         const touches = b[0] < to.x1 - 0.1 && b[2] > from.x + 0.1;
@@ -568,7 +571,7 @@
     const had = new Set(source.leaves.map((l) => l.id)), kept = new Set(out.leaves.map((l) => l.id));
     const gone = source.leaves.filter((l) => !kept.has(l.id)).flatMap((l) => [l.id, ...(l.from || [])]);
     const heir = gone.length && (out.leaves.find((l) => l.chars && !had.has(l.id)) || out.leaves.find((l) => l.chars));
-    return heir ? { ...out, leaves: out.leaves.map((l) => (l === heir ? { ...l, from: gone } : { ...l, from: had.has(l.id) ? l.from : undefined })) } : out;
+    return heir ? { ...out, leaves: out.leaves.map((l) => (l === heir ? { ...l, from: [...new Set([...(l.from || []), ...gone])] } : { ...l, from: had.has(l.id) ? l.from : undefined })) } : out;
   }
   /** 編集後の行（文字と書式の配列）を部品に反映する。変わっていない行はそのまま残す */
   async function applyLines(source, next, opts) { return inherit(source, await setLines(source, next, opts)); }
@@ -587,14 +590,15 @@
     const tb = textBox(start);
     const shapes = platesOf(lines);
     const own = new Set(lines.flatMap((l) => l.decor.filter((d) => d.t === 'fl').map((d) => d.l.id)));   // 行の中の塗りは、行と一緒に動かす
-    const boxes = start.leaves.filter((l) => l.kind === 'path' && !l.raster && !own.has(l.id) && M.isContainer(l, M.leafBox(l)) && M.contains(M.leafBox(l), tb, 1.5));
+    const boxes = start.leaves.filter((l) => { const b = M.leafBox(l); return l.kind === 'path' && !l.raster && !own.has(l.id) && !!b && M.isContainer(l, b) && M.contains(b, tb, 1.5); });
+    const boxIds = new Set(boxes.map((x) => x.id));
     // 白抜き文字の下地。白い文字がなくなったら一緒に外す
     const isWhite = (l) => leafStyle(l).color === M.WHITE, words = start.leaves.filter((l) => l.chars && l.chars.length);
     const over = (p, ls) => { const b = M.leafBox(p); return ls.filter((l) => { const t = M.leafBox(l); return t && t[0] < b[2] && t[2] > b[0] && t[1] < b[3] && t[3] > b[1]; }); };
-    const plates = new Set(start.leaves.filter((l) => l.kind === 'path' && l.fill && over(l, words).some(isWhite)).map((l) => l.id));
+    const plates = new Set(start.leaves.filter((l) => l.kind === 'path' && l.fill && !l.stroke && over(l, words).some(isWhite)).map((l) => l.id));
     const mixed = words.some((l) => !isWhite(l));
     let obj = start;
-    for (let k = 0; k < Math.min(mOld, mNew); k++) obj = await editLine(obj, lines[p + k], next[p + k], likes, shapes);
+    for (let k = 0; k < Math.min(mOld, mNew); k++) obj = await editLine(obj, lines[p + k], next[p + k], likes, shapes, boxIds);
     // 行が減ったら、その行の文字と下線を外す
     if (mOld > mNew) {
       const dead = new Set(lines.slice(p + mNew, p + mOld).flatMap((l) => l.leaves.concat(l.decor.map((d) => d.l))).map((l) => l.id));
@@ -638,8 +642,10 @@
       obj = { ...obj, _box: undefined, leaves: obj.leaves.map((l) => {
         const was = boxes.find((x) => x.id === l.id);
         if (!was) return l;
-        const tall = M.leafBox(was)[3] - M.leafBox(was)[1] >= lines[0].size * 2;
-        return growBox(l, tall ? dR : 0, dB);
+        const wb = M.leafBox(was), cb = M.leafBox(l);
+        const tall = wb[3] - wb[1] >= lines[0].size * 2;
+        const rightGrow = tall ? dR : (Math.abs(cb[2] - wb[2]) < 0.05 ? dR : Math.max(0, after[2] - cb[2] + (wb[2] - tb[2])));
+        return growBox(l, rightGrow, dB);
       }) };
     }
     return back(obj);
@@ -752,22 +758,122 @@
     return back({ ...out, _box: undefined, leaves: out.leaves.map((l) => (boxes.has(l.id) ? growBox(l, now[2] - was[2], now[1] - was[1]) : l)) });
   }
 
+  /* ---------- テキストボックスの囲み・塗り ---------- */
+  function boxLeaves(up) {
+    const tb = textBox(up);
+    if (!tb) return [];
+    const lines = textLines(up);
+    const own = new Set(lines.flatMap((l) => l.decor.map((d) => d.l.id)));
+    return up.leaves.filter((l) => {
+      if (l.kind !== 'path' || l.raster || own.has(l.id)) return false;
+      const b = M.leafBox(l);
+      return !!b && M.isContainer(l, b) && M.contains(b, tb, 1.5);
+    });
+  }
+  function signedArea(poly) {
+    let s = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i], q = poly[(i + 1) % poly.length];
+      s += p[0] * q[1] - q[0] * p[1];
+    }
+    return s / 2;
+  }
+  function hollowRectInfo(l) {
+    if (!l || l.kind !== 'path' || !l.fill || l.stroke) return null;
+    const subs = [];
+    for (const s of l.segs) {
+      if (s[0] === 'M') subs.push([s]);
+      else if (subs.length) subs[subs.length - 1].push(s);
+    }
+    if (subs.length !== 2) return null;
+    const ctm = M.fullCtm(l);
+    const polys = subs.map((sub) => M.flatten(sub, ctm).flat());
+    const bs = polys.map((p) => M.bboxOfPoints(p)).filter(Boolean);
+    if (bs.length !== 2) return null;
+    if (l.rule !== 'evenodd' && signedArea(polys[0]) * signedArea(polys[1]) >= 0) return null;
+    const [a, b] = M.area(bs[0]) >= M.area(bs[1]) ? [bs[0], bs[1]] : [bs[1], bs[0]];
+    if (!M.contains(a, b, 0.1)) return null;
+    const ds = [b[0] - a[0], a[2] - b[2], b[1] - a[1], a[3] - b[3]];
+    const avg = ds.reduce((x, y) => x + y, 0) / 4;
+    if (ds.some((d) => d <= 0.05 || d > 6) || avg > Math.min(a[2] - a[0], a[3] - a[1]) * 0.35) return null;
+    return { stroke: l.st.fill.css, lw: +avg.toFixed(2) };
+  }
+  function dashOfLeaf(l) {
+    if (!l || !l.stroke) return 'none';
+    const raw = l.shape ? (l.shape.dash || 'solid') : l.st.d ? (l.st.d.arr[0] < l.st.lw * 1.2 ? 'dotted' : 'dashed') : 'solid';
+    return raw === 'solid' || raw === 'dotted' || raw === 'dashed' ? raw : 'dashed';
+  }
+  function readBox(source, fallbackColor = '#d32f2f') {
+    const { obj: up } = upright(source);
+    const boxes = boxLeaves(up);
+    const hollow = boxes.map((l) => ({ l, info: hollowRectInfo(l) })).find((x) => x.info);
+    const strokeLeaf = boxes.find((l) => l.stroke);
+    const fillLeaf = boxes.find((l) => l.fill && !hollowRectInfo(l));
+    const safeFallback = fallbackColor && fallbackColor !== M.WHITE ? fallbackColor : '#d32f2f';
+    return {
+      border: strokeLeaf ? dashOfLeaf(strokeLeaf) : hollow ? 'solid' : 'none',
+      stroke: strokeLeaf ? strokeLeaf.st.stroke.css : hollow ? hollow.info.stroke : safeFallback,
+      lw: strokeLeaf ? +(strokeLeaf.st.lw * M.scaleOf(strokeLeaf.st.ctm)).toFixed(2) : hollow ? hollow.info.lw : 0,
+      fill: fillLeaf ? fillLeaf.st.fill.css : '',
+      fillAlpha: fillLeaf ? +(fillLeaf.st.fa ?? 1).toFixed(2) : 1
+    };
+  }
+  function makeBoxLeaf(tb, e, low, box, oldBounds) {
+    if (!box || (box.border === 'none' && !box.fill)) return null;
+    const snug = [tb[0] - 0.45 * e, tb[1] - 0.3 * e, tb[2] + 0.45 * e, tb[3] + 0.3 * e];
+    let r = snug;
+    if (oldBounds && M.contains(oldBounds, tb, 0)) {
+      const sw = Math.max(1, snug[2] - snug[0]), sh = Math.max(1, snug[3] - snug[1]);
+      if (oldBounds[2] - oldBounds[0] <= sw * 4 && oldBounds[3] - oldBounds[1] <= sh * 4) {
+        r = [Math.min(oldBounds[0], snug[0]), Math.min(oldBounds[1], snug[1]), Math.max(oldBounds[2], snug[2]), Math.max(oldBounds[3], snug[3])];
+      }
+    }
+    const lw = box.lw > 0 ? box.lw : Math.max(0.7, +(e * 0.08).toFixed(2));
+    const dash = box.border === 'dotted' || box.border === 'dashed' ? box.border : undefined;
+    const alpha = box.fill && box.fillAlpha < 1 ? { ca: box.fillAlpha, CA: 1 } : undefined;
+    const leaf = M.shapeLeaf({
+      type: 'rect', pts: [[r[0], r[1]], [r[2], r[3]]],
+      css: box.border !== 'none' ? (box.stroke || '#d32f2f') : null,
+      lw, dash, fill: box.fill || undefined, alpha
+    });
+    return { ...leaf, order: low };
+  }
+  function applyBox(source, box) {
+    const { obj: up, back } = upright(source);
+    const tb = textBox(up);
+    if (!tb) return source;
+    const oldBoxes = boxLeaves(up);
+    const oldBounds = oldBoxes.reduce((u, l) => M.unionBox(u, M.leafBox(l)), null);
+    const kept = up.leaves.filter((l) => !oldBoxes.includes(l));
+    const e = Math.max(...kept.filter((l) => l.chars).map((l) => l.em || leafSize(l))) || 10;
+    const low = Math.min(...kept.map((l) => l.order)) - 0.01;
+    const nextBox = makeBoxLeaf(tb, e, low, box, oldBounds);
+    const leaves = sortLeaves(nextBox ? [nextBox, ...kept] : kept);
+    return inherit(source, back({ ...up, _box: undefined, leaves }));
+  }
+
   /** 新しい文字。原点を左上とする座標で組んだ部品を返す。frame: none | box | dotted | fill */
-  async function compose(rows, { frame = 'none', color = '#d32f2f' } = {}) {
+  async function compose(rows, { frame = 'none', color = '#d32f2f', box = null } = {}) {
     const leaves = [], none = new Map();
     let y = 0;
     for (const row of rows) {
       const size = row.length ? Math.max(...row.map((c) => c.st.size)) : (rows.find((r) => r.length) || [{ st: { size: 10 } }])[0].st.size;
       y -= leaves.length || y ? size * 1.45 : size * 0.86;
       if (!row.length) continue;
-      const chars = frame === 'fill' ? row.map((c) => ({ ...c, st: { ...c.st, color: M.WHITE } })) : row;
+      const chars = frame === 'fill' && !box ? row.map((c) => ({ ...c, st: { ...c.st, color: M.WHITE } })) : row;
       const order = 1e9 + M.nextLeafId();
       const made = await makeLine(chars, [0, y], none, order);
       breakAt(made, true);
       leaves.push(...made.leaves, ...makeDecor(made.chars, y, DECOR, order));
     }
     if (!leaves.length) return null;
-    if (frame !== 'none') {
+    if (box) {
+      const b = textBox({ leaves });
+      const e = Math.max(...leaves.filter((l) => l.chars).map((l) => l.em || 10));
+      const low = Math.min(...leaves.map((l) => l.order)) - 0.01;
+      const nextBox = makeBoxLeaf(b, e, low, box);
+      if (nextBox) leaves.unshift(nextBox);
+    } else if (frame !== 'none') {
       const b = textBox({ leaves }), e = leaves.find((l) => l.chars).em, low = Math.min(...leaves.map((l) => l.order)) - 0.01;
       const r = [b[0] - 0.4 * e, b[1] - 0.2 * e, b[2] + 0.4 * e, b[3] + 0.2 * e];
       if (frame === 'fill') leaves.unshift(boxPath(r, color, low, Math.min(3, 0.25 * e)));
@@ -817,6 +923,6 @@
 
   global.PdfText = {
     host, FAMILY, chosen, loadScript, loadFont, layoutText, placeText, leafStyle, familyOf, fontLabel, fontReport, missingChars, addUserFont, thin, leafMatrix,
-    luminance, canEdit, canReflow, upright, textLines, textBox, applyLines, reflow, compose, boxPath, bundledLeaf, splitByFont, originalFace
+    luminance, canEdit, canReflow, upright, textLines, textBox, applyLines, reflow, compose, readBox, applyBox, boxPath, bundledLeaf, splitByFont, originalFace
   };
 })(window);
