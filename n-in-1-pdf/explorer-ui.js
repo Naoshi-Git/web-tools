@@ -1,5 +1,5 @@
 /**
- * N-in-1 PDF Obsidian-Inspired Explorer Tree Renderer (v3.3.1)
+ * N-in-1 PDF Obsidian-Inspired Explorer Tree Renderer (v3.4.0)
  * - In N-up mode (slotsPerSheet >= 2): 3-level hierarchy (PDF > Sheet > Page)
  * - In 1-up mode (slotsPerSheet === 1): Flat 2-level hierarchy (PDF > Page)
  * - Supports cross-PDF page drag-and-drop with source-origin pills
@@ -277,29 +277,54 @@
   }
 
   function openContextMenu(container, ctx, clientX, clientY, selectedSet) {
-    closeContextMenu();
     const { documents, callbacks } = ctx;
     if (typeof callbacks?.onBatchAction !== 'function') return;
-
     const stats = summarizeSelection(documents, selectedSet);
     if (stats.totalCount === 0) return;
+    const uids = new Set(stats.orderedUids);
+    const run = (action) => () => callbacks.onBatchAction(action, uids);
+    openMenu(container, clientX, clientY, stats.totalCount === 1 ? stats.singleLabel : `${stats.totalCount}件を選択中`, [
+      stats.visibleCount > 0 && ['eyeOff', '除外（非表示）する', stats.visibleCount, run('hide'), 'is-danger'],
+      stats.hiddenCount > 0 && ['eye', '戻す（表示する）', stats.hiddenCount, run('restore')],
+      stats.pageCount > 0 && ['rotate', '90°回転', stats.pageCount, run('rotate')],
+      stats.pageCount > 0 && ['duplicate', '複製', stats.pageCount, run('duplicate')],
+      stats.removableCount > 0 && ['trash', '空白・複製を削除', stats.removableCount, run('remove'), 'is-danger'],
+      null,
+      ['up', '1つ前へ動かす', null, run('prev')],
+      ['down', '1つ後ろへ動かす', null, run('next')],
+      ['blank', '前に空白を入れる', null, run('blank')],
+      null,
+      [null, '選択を解除', null, () => callbacks.onSelectionChange?.(new Set(), null)]
+    ]);
+  }
 
+  /** items: [icon, label, count, onSelect, className] の並び。null は区切り線、false は出さない */
+  function openMenu(container, clientX, clientY, title, items) {
+    closeContextMenu();
     const menu = document.createElement('div');
     menu.className = 'n1-exp-context-menu';
     menu.setAttribute('role', 'menu');
-    menu.setAttribute('aria-label', '選択項目の操作');
-
-    const header = document.createElement('div');
-    header.className = 'n1-ctx-header';
-    header.textContent = stats.totalCount === 1 ? stats.singleLabel : `${stats.totalCount}件を選択中`;
-    menu.appendChild(header);
-
-    function addItem(iconName, label, count, extraClass, onSelect) {
+    menu.setAttribute('aria-label', title || '操作');
+    if (title) {
+      const header = document.createElement('div');
+      header.className = 'n1-ctx-header';
+      header.textContent = title;
+      menu.appendChild(header);
+    }
+    for (const entry of items) {
+      if (entry === false) continue;
+      if (entry === null) {
+        const sep = document.createElement('div');
+        sep.className = 'n1-ctx-sep';
+        sep.setAttribute('role', 'separator');
+        menu.appendChild(sep);
+        continue;
+      }
+      const [iconName, label, count, onSelect, extraClass] = entry;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `n1-ctx-item${extraClass ? ` ${extraClass}` : ''}`;
       btn.setAttribute('role', 'menuitem');
-
       const left = document.createElement('span');
       left.className = 'n1-ctx-item-left';
       if (iconName) {
@@ -312,14 +337,12 @@
       textSpan.textContent = label;
       left.appendChild(textSpan);
       btn.appendChild(left);
-
       if (count !== null && count !== undefined) {
         const badge = document.createElement('span');
         badge.className = 'n1-ctx-count';
         badge.textContent = String(count);
         btn.appendChild(badge);
       }
-
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         closeContextMenu();
@@ -328,49 +351,21 @@
       menu.appendChild(btn);
     }
 
-    const uids = new Set(stats.orderedUids);
-    if (stats.visibleCount > 0) {
-      addItem('eyeOff', '非表示（除外）する', stats.visibleCount, 'is-danger', () => callbacks.onBatchAction('hide', uids));
-    }
-    if (stats.hiddenCount > 0) {
-      addItem('eye', '表示（復元）する', stats.hiddenCount, '', () => callbacks.onBatchAction('restore', uids));
-    }
-    if (stats.pageCount > 0) {
-      addItem('rotate', '90°回転', stats.pageCount, '', () => callbacks.onBatchAction('rotate', uids));
-      addItem('duplicate', '複製', stats.pageCount, '', () => callbacks.onBatchAction('duplicate', uids));
-    }
-    if (stats.removableCount > 0) {
-      addItem('trash', '空白・複製を削除', stats.removableCount, 'is-danger', () => callbacks.onBatchAction('remove', uids));
-    }
-
-    const sep = document.createElement('div');
-    sep.className = 'n1-ctx-sep';
-    sep.setAttribute('role', 'separator');
-    menu.appendChild(sep);
-
-    addItem(null, '選択を解除', null, '', () => {
-      if (typeof callbacks.onSelectionChange === 'function') {
-        callbacks.onSelectionChange(new Set(), null);
-      }
-    });
-
     document.body.appendChild(menu);
     const rect = menu.getBoundingClientRect();
     const pad = 8;
-    const left = Math.max(pad, Math.min(clientX, window.innerWidth - rect.width - pad));
-    const top = Math.max(pad, Math.min(clientY, window.innerHeight - rect.height - pad));
-    menu.style.left = `${left}px`;
-    menu.style.top = `${top}px`;
+    menu.style.left = `${Math.max(pad, Math.min(clientX, window.innerWidth - rect.width - pad))}px`;
+    menu.style.top = `${Math.max(pad, Math.min(clientY, window.innerHeight - rect.height - pad))}px`;
 
-    const onPointerDown = (e) => {
-      if (!menu.contains(e.target)) closeContextMenu();
-    };
+    const onPointerDown = (e) => { if (!menu.contains(e.target)) closeContextMenu(); };
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        closeContextMenu();
-      }
+      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (e.key !== 'Escape' && !step) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!step) { closeContextMenu(); return; }
+      const all = [...menu.querySelectorAll('.n1-ctx-item')], i = all.indexOf(document.activeElement);
+      all[(i + step + all.length + (i < 0 && step < 0 ? 1 : 0)) % all.length].focus();
     };
     const onScrollOrResize = () => closeContextMenu();
 
@@ -381,11 +376,15 @@
       container.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('resize', onScrollOrResize);
     };
-
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown, true);
     container.addEventListener('scroll', onScrollOrResize, { passive: true, capture: true });
     window.addEventListener('resize', onScrollOrResize);
+  }
+  /** 紙面など、一覧の外から選択項目のメニューを開く */
+  function openSelectionMenu(tree, view, clientX, clientY, selectedSet) {
+    const ctx = containerCtxMap.get(tree);
+    if (ctx) openContextMenu(view, ctx, clientX, clientY, selectedSet);
   }
 
   function handleTreeKey(event) {
@@ -1165,6 +1164,8 @@
     formatShortSourceName,
     syncSelectionClasses,
     closeContextMenu,
+    openMenu,
+    openSelectionMenu,
     renderExplorerTree
   };
 })(window);

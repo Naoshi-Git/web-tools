@@ -1,10 +1,11 @@
-/* PDF 注釈エディター 画面・操作 v3.3.1 */
+/* PDF 注釈エディター 画面・操作 v3.4.0 */
 (() => {
   'use strict';
 
   const M = window.PdfEditModel;
   const T = window.PdfText;
   const Paint = window.PdfPaint;
+  const Vp = window.WebToolsViewport;
   const PDFJS_CDN_BASE = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174';
   // cdnjs には標準フォントと CMap が置かれていないため、同じ版を npm の配布物から取る
   const PDFJS_DATA_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174';
@@ -19,7 +20,7 @@
     undo: $('pe-undo'), redo: $('pe-redo'), save: $('pe-save'),
     badge: $('pe-file-badge'), tools: $('pe-tools'), ctx: $('pe-ctx'), ctxCount: $('pe-ctx-count'),
     editText: $('pe-edit-text'), dup: $('pe-dup'), del: $('pe-del'), group: $('pe-group'), ungroup: $('pe-ungroup'),
-    colorBtn: $('pe-color'), colorDot: $('pe-color-dot'), palette: $('pe-palette'), targets: $('pe-paint-target'), noColor: $('pe-no-color'), alpha: $('pe-alpha'), fmtCopy: $('pe-fmt-copy'), fmtPaste: $('pe-fmt-paste'), width: $('pe-width'), widthWrap: $('pe-width-wrap'),
+    colorBtn: $('pe-color'), colorDot: $('pe-color-dot'), palette: $('pe-palette'), targets: $('pe-paint-target'), noColor: $('pe-no-color'), plate: $('pe-plate'), alpha: $('pe-alpha'), fmtCopy: $('pe-fmt-copy'), fmtPaste: $('pe-fmt-paste'), width: $('pe-width'), widthWrap: $('pe-width-wrap'),
     dash: $('pe-dash'), dashWrap: $('pe-dash-wrap'), penOpts: $('pe-pen-opts'), penWidth: $('pe-pen-width'), penDash: $('pe-pen-dash'), custom: $('pe-custom-color'),
     zoomBar: $('pe-zoom'), zoomIn: $('pe-zoom-in'), zoomOut: $('pe-zoom-out'), zoomVal: $('pe-zoom-val'), fitWidth: $('pe-fit-width'), fitPage: $('pe-fit-page'), cols: $('pe-cols'),
     frames: $('pe-frames'), lockBody: $('pe-lock-body'), loading: $('pe-loading'), loadingText: $('pe-loading-text'),
@@ -37,7 +38,7 @@
   const blankDoc = () => ({
     id: ++docSeq, bytes: null, name: '', srcName: '', handle: null, stamp: null, loaded: false, viewPdf: null, work: null, infos: [], pages: [], ready: [],
     state: [], initial: [], undo: [], redo: [], savedState: null, sel: [], selPage: -1, fontMaps: new Map(), numericEdit: false, prepared: null,
-    hidden: new Set(), locked: new Set(), zoom: 1, scroll: [0, 0], used: 0, closed: false, failed: 0,
+    hidden: new Set(), locked: new Set(), zoom: 1, scroll: null, used: 0, closed: false, failed: 0,
     edits: null, sections: null, marks: null, thumbs: [], resolving: new Map()
   });
   const app = {
@@ -235,14 +236,17 @@
       return;
     }
     const old = app.doc;
-    old.scroll = [el.view.scrollLeft, el.view.scrollTop];
+    spot = null;
+    keepSpot(true);
+    old.spot = spot;
     app.doc = doc;
     doc.used = Date.now();
     el.stack.replaceChildren(...doc.pages.map((p) => p.div));
     old.pages.forEach((p) => { p.visible = false; });
     showDoc();
     applyZoom();
-    [el.view.scrollLeft, el.view.scrollTop] = doc.scroll;
+    if (doc.spot) zoomTo(app.zoom, undefined, undefined, doc.spot); else home();
+    keepSpot(true);
     trimDocs();
     emit('docs');
   }
@@ -252,6 +256,7 @@
     el.stack.hidden = el.tools.hidden = el.zoomBar.hidden = el.badge.hidden = !has;
     el.badge.textContent = el.badge.title = app.name;
     document.body.classList.toggle('pe-has-doc', has);
+    if (!has) Vp.room(el.view, false);
     setTool('select');
     refreshAll();
   }
@@ -424,6 +429,7 @@
       const div = document.createElement('div');
       div.className = 'pe-page';
       div.dataset.page = info.index;
+      div.style.cssText = `--w:${w};--h:${h}`;
       const root = svg('svg', { viewBox: `0 0 ${w} ${h}`, class: 'pe-svg', 'aria-hidden': 'true' }, div);
       const bg = svg('image', { x: 0, y: 0, width: w, height: h, preserveAspectRatio: 'none' }, root);
       const layer = svg('g', { transform: `matrix(${D.join(' ')})` }, root);
@@ -588,7 +594,7 @@
   }
   /** 選択枠とハンドル。live を渡すとドラッグ中の仮の形で描く */
   function drawOverlay(p, live) {
-    p.over.textContent = '';
+    if (p.over.firstChild) p.over.textContent = '';
     if (app.frames) {
       for (const o of app.state[p.index]) {
         const b = M.objBox(o);
@@ -808,7 +814,7 @@
   /* ================= 操作 ================= */
   function setTool(tool) {
     app.tool = tool;
-    if (tool !== 'select') { app.multi = false; select(-1, []); }
+    if (tool === 'hand') app.multi = false; else if (tool !== 'select') { app.multi = false; select(-1, []); }
     syncTools();
   }
   function syncTools() {
@@ -816,7 +822,8 @@
       const on = b.dataset.tool === 'multi' ? app.tool === 'select' && app.multi : b.dataset.tool === app.tool && !(app.tool === 'select' && app.multi);
       b.setAttribute('aria-pressed', String(on));
     });
-    el.view.dataset.mode = app.tool === 'select' ? (app.multi ? 'multi' : 'select') : app.tool === 'text' ? 'text' : 'draw';
+    el.view.dataset.mode = app.tool === 'select' ? (app.multi ? 'multi' : 'select') : ['text', 'hand'].includes(app.tool) ? app.tool : 'draw';
+    if (vp) vp.sync();
   }
   el.tools.addEventListener('click', (e) => {
     const b = e.target.closest('[data-tool]');
@@ -844,16 +851,18 @@
   }
 
   let drag = null;
+  let vp = null;                                               // 送りと拡大（shared/viewport.js）
   let lastTap = { t: 0, x: 0, y: 0, id: null };
   const pointers = new Set();
 
   el.stack.addEventListener('pointerdown', (e) => {
     pointers.add(e.pointerId);
     if (drag || pinch || pointers.size > 1 || (e.pointerType === 'mouse' && e.button !== 0)) { if (pointers.size > 1) cancelDrag(); return; }
+    if (app.tool === 'hand') return;
     const div = e.target.closest('.pe-page');
-    if (!div) { if (app.tool === 'select') select(-1, []); return; }
-    const p = app.pages[+div.dataset.page];
-    if (!p.doc.ready[p.index]) return;
+    // 紙面の外からも、いちばん近いページを囲んで選べる
+    const p = div ? app.pages[+div.dataset.page] : app.tool === 'select' && e.pointerType === 'mouse' ? pageAt(e.clientX, e.clientY) : null;
+    if (!p || !p.doc.ready[p.index]) { if (!div && app.tool === 'select') select(-1, []); return; }
     const pt = pointOn(p, e);
     const touch = e.pointerType !== 'mouse';
     const role = e.target.dataset.role;
@@ -1116,10 +1125,8 @@
   }
   function applyZoom() {
     app.scale = Math.max(0.1, fitScale() * app.zoom);
-    app.pages.forEach((p) => {
-      p.div.style.width = p.w * app.scale + 'px';
-      p.div.style.height = p.h * app.scale + 'px';
-    });
+    Vp.room(el.view, app.doc.loaded);
+    el.stack.style.setProperty('--s', app.scale + 'px');         // 各ページの大きさは、これ 1 つで決まる
     el.stack.classList.toggle('is-two', app.cols === 2);
     el.cols.setAttribute('aria-pressed', String(app.cols === 2));
     el.zoomVal.textContent = Math.round(app.scale * 75) + '%';
@@ -1127,37 +1134,59 @@
     el.fitWidth.setAttribute('aria-pressed', on('width'));
     el.fitPage.setAttribute('aria-pressed', on('page'));
   }
+  /** 紙面の位置。余白の幅が変わっても戻せるよう、中央からのずれと上端からの距離で持つ */
+  function home() {
+    Vp.centerX(el.view);
+    const p = app.pages.find((q) => !q.off);
+    if (p) goToPage(p.index);
+    keepSpot();
+  }
+  /** 画面の点にあるページ。なければ、いちばん近いページ */
+  function pageAt(x, y) {
+    let best = null, dist = Infinity;
+    for (const p of app.pages) {
+      if (p.off) continue;
+      const b = p.div.getBoundingClientRect(), d = Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom));
+      if (d < dist) { dist = d; best = p; }
+    }
+    return best;
+  }
   let bgTimer = 0;
-  function zoomTo(z, cx, cy) {
+  let spot = null, frame = '';
+  /** 画面の中央に見えている所を控える。枠の大きさが変わった直後は、直し終わるまで控えない */
+  function keepSpot(settled) {
+    const now = el.view.clientWidth + 'x' + el.view.clientHeight;
+    if (!settled && frame && now !== frame) return;
+    frame = now;
+    const r = el.view.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, p = pageAt(cx, cy);
+    if (!p) return;
+    const b = p.div.getBoundingClientRect();
+    spot = { p, fx: (cx - b.left) / b.width, fy: (cy - b.top) / b.height };
+  }
+  /** at を渡すと、点の下のページの代わりに、控えておいた所を (cx, cy) に合わせる */
+  function zoomTo(z, cx, cy, at) {
     if (!app.pages.length) return;
     const r = el.view.getBoundingClientRect();
     cx = cx === undefined ? r.left + r.width / 2 : cx;
     cy = cy === undefined ? r.top + r.height / 2 : cy;
     // 注目点に最も近いページの相対位置を保つ
-    let p = app.pages[0], best = Infinity;
-    for (const q of app.pages) { if (q.off) continue; const b = q.div.getBoundingClientRect(); const d = cy < b.top ? b.top - cy : cy > b.bottom ? cy - b.bottom : 0; if (d < best) { best = d; p = q; } }
+    const p = at ? at.p : pageAt(cx, cy) || app.pages[0];
     const b = p.div.getBoundingClientRect();
-    const fx = (cx - b.left) / b.width, fy = (cy - b.top) / b.height;
+    const fx = at ? at.fx : (cx - b.left) / b.width, fy = at ? at.fy : (cy - b.top) / b.height;
     app.zoom = clamp(z, 0.2, 10);
     applyZoom();
     const n = p.div.getBoundingClientRect();
     el.view.scrollLeft += n.left + fx * n.width - cx;
     el.view.scrollTop += n.top + fy * n.height - cy;
+    if (!at) keepSpot();
     app.pages.forEach((q) => { if (q.visible) drawOverlay(q); });
     clearTimeout(bgTimer);
     bgTimer = setTimeout(() => app.pages.forEach((q) => { if (q.visible) renderBackground(q); }), 250);
   }
   /** 画面中央に最も近いページ */
   function currentPage() {
-    const v = el.view.getBoundingClientRect(), cx = v.left + v.width / 2, cy = v.top + v.height / 2;
-    let best = null, dist = Infinity;
-    for (const p of app.pages) {
-      if (p.off) continue;
-      const b = p.div.getBoundingClientRect();
-      const d = Math.hypot(Math.max(b.left - cx, 0, cx - b.right), Math.max(b.top - cy, 0, cy - b.bottom));
-      if (d < dist) { dist = d; best = p; }
-    }
-    return best || app.pages[0] || null;
+    const v = el.view.getBoundingClientRect();
+    return pageAt(v.left + v.width / 2, v.top + v.height / 2) || app.pages[0] || null;
   }
   function goToPage(k) {
     const p = app.pages[k];
@@ -1167,19 +1196,31 @@
     if (b.left < v.left || b.right > v.right) el.view.scrollLeft += b.left - v.left - 16;
   }
   let scrollRaf = 0;
-  el.view.addEventListener('scroll', () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; emit('scroll'); }); }, { passive: true });
+  /** 選んだ部品が画面の中央に大きく出るようにする。何も選んでいなければページ全体 */
+  function focusSelection() {
+    const objs = selected(), p = app.pages[app.selPage], b = objs.reduce((u, o) => M.unionBox(u, M.objBox(o)), null);
+    if (!b) { app.fit = ''; setFit('page'); return; }
+    const t = M.transformBox(b, p.D), v = el.view.getBoundingClientRect();
+    zoomTo(clamp(Math.min(v.width * 0.6 / Math.max(1, t[2] - t[0]), v.height * 0.5 / Math.max(1, t[3] - t[1])), 0.5, 5) / fitScale());
+    const r = p.div.getBoundingClientRect();
+    el.view.scrollLeft += r.left + (t[0] + t[2]) / 2 * app.scale - v.left - v.width / 2;
+    el.view.scrollTop += r.top + (t[1] + t[3]) / 2 * app.scale - v.top - v.height * 0.45;
+  }
+  el.view.addEventListener('scroll', () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; keepSpot(); emit('scroll'); }); }, { passive: true });
   el.cols.addEventListener('click', () => {
     const p = currentPage();
     app.cols = app.cols === 2 ? 1 : 2;
     savePrefs();
     app.zoom = 1;
     applyZoom();
+    Vp.centerX(el.view);
     if (p) goToPage(p.index);
     app.pages.forEach((q) => { if (q.visible) drawOverlay(q); });
   });
   el.zoomIn.addEventListener('click', () => zoomTo(app.zoom * 1.25));
   el.zoomOut.addEventListener('click', () => zoomTo(app.zoom / 1.25));
-  el.zoomVal.addEventListener('click', () => zoomTo(4 / 3 / fitScale()));
+  const actual = () => zoomTo(4 / 3 / fitScale());
+  el.zoomVal.addEventListener('click', actual);
   /** 幅・全体に合わせる。パネルや窓の大きさを変えても、合わせたままにする */
   function setFit(fit) {
     const p = currentPage(), whole = app.fit === fit && Math.abs(app.zoom - 1) < 0.005;
@@ -1187,16 +1228,16 @@
     savePrefs();
     app.zoom = 1;
     zoomTo(1);
+    Vp.centerX(el.view);
     if (p && app.fit === 'page') goToPage(p.index);
   }
   el.fitWidth.addEventListener('click', () => setFit('width'));
   el.fitPage.addEventListener('click', () => setFit('page'));
-  el.view.addEventListener('wheel', (e) => {
-    if (!e.ctrlKey && !e.metaKey) return;
-    e.preventDefault();
-    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-    zoomTo(app.zoom * Math.exp(-clamp(dy, -80, 80) * 0.006), e.clientX, e.clientY);
-  }, { passive: false });
+  vp = Vp.attach(el.view, {
+    active: () => app.doc.loaded, hand: () => app.tool === 'hand', zoom: () => app.zoom, zoomTo,
+    menu: (x, y, target) => { if (!document.querySelector('dialog[open]')) emit('menu', { x, y, target }); }
+  });
+  Vp.release(el.tools, el.ctx, el.zoomBar, $('pe-unitbar'));
 
   let pinch = null;
   const mid = (t) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2, d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) });
@@ -1230,12 +1271,18 @@
   el.view.addEventListener('touchcancel', endPinch);
   ['gesturestart', 'gesturechange'].forEach((t) => el.view.addEventListener(t, (e) => e.preventDefault()));
 
+  // 欄の開閉や窓の幅で枠が変わっても、中央に見えていた所を中央に保つ
   let lastSize = '';
   new ResizeObserver(() => {
     const w = el.view.clientWidth, size = w + (app.fit === 'page' ? 'x' + el.view.clientHeight : '');
-    if (!app.pages.length || size === lastSize || !w) return;
+    if (!app.pages.length || !w) return;
+    if (size === lastSize) { keepSpot(true); return; }
     lastSize = size;
-    requestAnimationFrame(() => zoomTo(app.zoom));
+    requestAnimationFrame(() => {
+      const s = spot && app.pages.includes(spot.p) ? spot : null;
+      zoomTo(app.zoom, undefined, undefined, s);
+      keepSpot(true);
+    });
   }).observe(el.view);
 
   /* ---------- ボタン ---------- */
@@ -1261,13 +1308,13 @@
   el.penDash.value = app.dash;
   el.penWidth.addEventListener('change', () => { app.lw = parseFloat(el.penWidth.value); savePrefs(); });
   el.penDash.addEventListener('change', () => { app.dash = el.penDash.value; savePrefs(); });
-  COLORS.forEach((c) => {
+  COLORS.concat(M.WHITE).forEach((c) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'pe-swatch';
     b.style.background = c;
     b.dataset.color = c;
-    b.setAttribute('aria-label', { '#d32f2f': '赤', '#1d4ed8': '青', '#18181b': '黒', '#15803d': '緑', '#ea580c': 'オレンジ', '#facc15': '黄' }[c]);
+    b.setAttribute('aria-label', { '#ffffff': '白', '#d32f2f': '赤', '#1d4ed8': '青', '#18181b': '黒', '#15803d': '緑', '#ea580c': 'オレンジ', '#facc15': '黄' }[c]);
     el.palette.insertBefore(b, el.custom.parentNode);
     b.title = b.getAttribute('aria-label');
   });
@@ -1288,6 +1335,10 @@
     el.targets.querySelectorAll('[data-target]').forEach((b) => { b.hidden = !has(b.dataset.target); b.setAttribute('aria-pressed', String(b.dataset.target === app.target)); });
     const cur = app.target === 'all' ? now.text || now.line || now.fill : now[app.target];
     el.palette.querySelectorAll('[data-color]').forEach((b) => b.setAttribute('aria-pressed', String(!!cur && b.dataset.color === cur.color)));
+    // 白は、塗りの上の文字や囲みに使う
+    el.palette.querySelector(`[data-color="${M.WHITE}"]`).hidden = app.target === 'all' || tool;
+    el.plate.hidden = tool || !able.some((a) => a.text && a.fill);
+    el.plate.setAttribute('aria-pressed', String(objs.length > 0 && objs.every(Paint.isPlate)));
     // 塗りはいつでも、線は塗りのある囲みだけ「なし」にできる
     el.noColor.hidden = !(app.target === 'fill' || (!tool && app.target === 'line' && !!now.fill));
     el.alpha.parentNode.hidden = tool;
@@ -1297,10 +1348,23 @@
   el.targets.addEventListener('click', (e) => { const b = e.target.closest('[data-target]'); if (b) { app.target = b.dataset.target; syncPalette(); } });
   el.palette.addEventListener('click', (e) => { if (e.target.dataset.color) useColor(e.target.dataset.color); });
   el.noColor.addEventListener('click', () => useColor(null));
+  /** 文字に塗りを敷いて白抜きにする。もう一度押すと、塗りの色の文字に戻す */
+  el.plate.addEventListener('click', async () => {
+    const objs = selected(), page = app.selPage, doc = app.doc, off = objs.every(Paint.isPlate);
+    const next = await Promise.all(objs.map((o) => {
+      if (!Paint.can(o).fill || !Paint.read(o).text) return o;
+      if (off) return Paint.setPlate(o, null);
+      const f = Paint.read(o), c = [f.fill && T.luminance(f.fill.color) < 0.62 && f.fill.color, f.text.color, f.fill && f.fill.color, app.color].find((x) => x && x !== M.WHITE) || COLORS[0];
+      return Paint.setPlate(o, c);
+    }));
+    if (app.doc !== doc || !objs.every((o) => app.state[page].includes(o))) return;      // 待つ間に編集された
+    if (next.some((o, k) => o !== objs[k])) replaceObjs(page, next);
+    syncPalette();
+  });
   el.alpha.addEventListener('change', () => { const a = +el.alpha.value / 100; if (el.alpha.value) paint(app.target === 'all' ? { alpha: a } : { [app.target]: { alpha: a } }); });
   function useColor(c) {
     const tool = el.palette.dataset.from === 'tool';
-    if (tool) { if (app.target === 'fill') app.fill = c; else app.color = c; } else if (c && app.target !== 'fill') app.color = c;
+    if (tool) { if (app.target === 'fill') app.fill = c; else app.color = c; } else if (c && c !== M.WHITE && app.target !== 'fill') app.color = c;
     savePrefs();
     if (!tool) paint(app.target === 'all' ? { all: c } : { [app.target]: { color: c } });
     refreshAll();
@@ -1513,6 +1577,7 @@
   window.addEventListener('beforeunload', (e) => { if (app.docs.some((d) => isDirty(d) && !(d.kept && d.kept.state === d.state))) { e.preventDefault(); e.returnValue = ''; } });
 
   /* ---------- キーボード ---------- */
+  const TOOL_KEYS = { v: 'select', h: 'hand', t: 'text', p: 'pen', m: 'marker', l: 'line', 'shift+l': 'arrow', o: 'ellipse', x: 'cross', r: 'rect' };
   document.addEventListener('keydown', (e) => {
     if (!app.doc.loaded || !el.loading.hidden || document.querySelector('dialog[open], .t3-modal-backdrop.open') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
     const k = e.key.toLowerCase(), cmd = e.ctrlKey || e.metaKey;
@@ -1527,9 +1592,11 @@
     else if (cmd && k === 'b' && app.sel.length === 1) run(editSelectedText);
     else if (cmd && k === 'a') run(() => { const p = currentPage(); if (p) { const objs = app.state[p.index].filter((o) => !isLocked(p, o)), front = objs.filter((o) => !isBody(p, o)); select(p.index, (front.length ? front : objs).map((o) => o.id)); } });
     else if (!cmd && (k === ']' || k === '[') && app.sel.length) run(() => reorderSelected(k === ']'));
+    else if (Vp.zoomKey(e, { in: () => zoomTo(app.zoom * 1.25), out: () => zoomTo(app.zoom / 1.25), actual, fit: () => { app.fit = ''; setFit('page'); }, focus: focusSelection })) { /* 済み */ }
     else if (cmd) { /* ブラウザの操作に任せる */ } else if (k === 'escape') run(() => { if (drag) cancelDrag(); else if (app.tool !== 'select') setTool('select'); else select(-1, []); });
     else if ((k === 'delete' || k === 'backspace') && app.sel.length) run(deleteSelected);
     else if (k === 'enter' && app.sel.length === 1 && !/^(BUTTON|A)$/.test(e.target.tagName)) run(editSelectedText);
+    else if (!e.altKey && !drag && TOOL_KEYS[(e.shiftKey ? 'shift+' : '') + k]) run(() => { app.multi = false; setTool(TOOL_KEYS[(e.shiftKey ? 'shift+' : '') + k]); });
     else if (k.startsWith('arrow') && app.sel.length) {
       const s = e.shiftKey ? 10 : 1, p = app.pages[app.selPage];
       const v = { arrowleft: [-s, 0], arrowright: [s, 0], arrowup: [0, -s], arrowdown: [0, s] }[k];
@@ -1544,7 +1611,9 @@
   setTimeout(() => { try { pdfWorker(); } catch (_) { /* 開くときに作り直す */ } }, 0);
   window.PdfEditor = {
     app, el, bus, emit, hooks, toast, clamp, coarse, svg, activate, settled: () => switching, addDoc, openFiles, isPdf, closeDoc, isDirty, prepare, withLoading, ensureDoc, resolvePage, applyZoom, zoomTo, drawOverlay, setLoading, openInPdfjs, renderPage,
-    commit, commitMany, replaceObjs, addObjs, select, selected, objNode, objKind, layerOf, isLocked, reorderSelected, currentPage, goToPage, refreshAll, setTool, savePrefs, download, cleanName,
+    commit, commitMany, replaceObjs, addObjs, select, selected, objNode, objKind, layerOf, isLocked, reorderSelected, deleteSelected, duplicateSelected, groupSelected, ungroupSelected, editSelectedText, copyFormat, pasteFormat, focusSelection, setFit,
+    hit(x, y) { const p = pageAt(x, y), r = p && p.div.getBoundingClientRect(); return p && p.doc.ready[p.index] ? { page: p.index, obj: pick(p, [(x - r.left) / app.scale, (y - r.top) / app.scale], 4)[0] || null } : null; },
+    currentPage, goToPage, refreshAll, setTool, savePrefs, download, cleanName,
     prefs: () => prefs, KIND_COLORS, COLORS
   };
   syncTools();

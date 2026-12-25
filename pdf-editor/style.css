@@ -8,16 +8,16 @@
 @font-face { font-family: "PE Hand"; src: url("fonts/Caveat-Regular.ttf"); font-display: swap; }
 
 @layer app {
-/* PDF 注釈エディター v3.3.1 */
+/* PDF 注釈エディター v3.4.0 */
 :root { --pe-mark: #2563eb; }
 [class*="pe-"][hidden], .pe-ex-grid > [hidden] { display: none; }
 .pe-stage { background: var(--t3-bg-subtle, var(--t3-bg)); }
 .pe-canvas { container-type: inline-size; position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .pe-view:focus { outline: none; }
 .pe-view { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; -webkit-user-select: none; user-select: none; }
-.pe-stack { display: flex; flex-direction: column; align-items: center; gap: 18px; width: max-content; min-width: 100%; padding: 16px 8px 190px; }
+.pe-stack { display: flex; flex-direction: column; align-items: center; gap: 18px; width: max-content; min-width: 100%; min-height: 100%; padding: calc(16px + var(--vy, 0px)) calc(8px + var(--vx, 0px)) calc(190px + var(--vy, 0px)); }
 .pe-stack.is-two { display: grid; grid-template-columns: max-content max-content; justify-content: center; align-items: start; }
-.pe-page { position: relative; flex: none; background: #fff; box-shadow: var(--t3-shadow-md); -webkit-touch-callout: none; }
+.pe-page { position: relative; flex: none; width: calc(var(--w) * var(--s, 1px)); height: calc(var(--h) * var(--s, 1px)); contain: layout style; background: #fff; box-shadow: var(--t3-shadow-md); -webkit-touch-callout: none; }
 .pe-page:not(.is-ready)::before { content: "読み込み中…"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; color: #71717a; }
 .pe-svg { display: block; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
 .pe-over, .pe-sel-host { position: absolute; inset: 0; pointer-events: none; }
@@ -25,6 +25,8 @@
 .pe-view[data-mode="draw"] .pe-page, .pe-view[data-mode="multi"] .pe-page { touch-action: none; }
 .pe-view[data-mode="draw"] .pe-page { cursor: crosshair; }
 .pe-view[data-mode="text"] .pe-page { cursor: text; }
+.is-grab, .is-grab * { cursor: grab !important; }
+.is-panning, .is-panning * { cursor: grabbing !important; }
 
 .pe-frame { position: absolute; outline: 1px solid var(--c); background: color-mix(in srgb, var(--c) 7%, transparent); }
 .pe-sel, .pe-sel-each, .pe-marquee { position: absolute; box-sizing: border-box; }
@@ -106,6 +108,15 @@
 .pe-caret[hidden] { display: none; }
 @keyframes pe-blink { to { opacity: 0; } }
 
+/* 右クリックのメニュー */
+.pe-menu { position: fixed; z-index: 60; min-width: 216px; max-height: calc(100dvh - 16px); padding: 5px; border: 1px solid var(--t3-border); border-radius: var(--t3-radius-lg, 10px); background: var(--t3-surface-raised); box-shadow: var(--t3-shadow-lg); overflow: auto; }
+.pe-menu button { display: flex; justify-content: space-between; gap: 24px; width: 100%; padding: 6px 9px; border: 0; border-radius: var(--t3-radius-md); background: transparent; color: var(--t3-text); font: 500 12.5px/1.35 var(--t3-font-sans); text-align: left; cursor: pointer; }
+.pe-menu button:is(:hover, :focus-visible):not(:disabled) { background: var(--t3-surface-hover); outline: none; }
+.pe-menu button:disabled { opacity: 0.42; cursor: default; }
+.pe-menu button.pe-danger { color: var(--t3-danger-text); }
+.pe-menu kbd { color: var(--t3-text-muted); font: inherit; font-size: 11.5px; }
+.pe-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--t3-border); }
+
 /* 通知は、道具や入力欄の確定ボタンに重ならない上側に出す */
 .t3-toast-container { top: calc(var(--t3-topbar-h, 48px) + 54px); bottom: auto; }
 
@@ -142,6 +153,10 @@
 .pe-rt-group { display: inline-flex; gap: 2px; }
 .pe-rt { width: 32px; height: 32px; font: 500 15px/1 var(--t3-font-sans); }
 .pe-rt-color { box-shadow: inset 0 -4px 0 -1px var(--c, #d32f2f); }
+.pe-rt-fl span { padding: 2px 6px; border-radius: 4px; background: var(--c, #d32f2f); color: #fff; font-weight: 700; }
+.pe-plate { height: 30px; padding: 0 5px; border: 0; border-radius: var(--t3-radius-md); background: transparent; cursor: pointer; }
+.pe-plate span { display: block; padding: 4px 7px; border-radius: 5px; background: #d32f2f; color: #fff; font: 700 11.5px/1.3 var(--t3-font-sans); white-space: nowrap; }
+.pe-plate[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--t3-accent); }
 .pe-rt-hl span { padding: 2px 5px; border-radius: 3px; background: var(--c, transparent); outline: 1px dashed var(--t3-border-strong); color: inherit; }
 .pe-rt-swatch { display: flex; flex-wrap: wrap; gap: 8px; }
 .pe-color-input { width: 32px; height: 28px; padding: 0; border: 0; background: none; cursor: pointer; }
@@ -267,7 +282,7 @@
 @container (max-width: 660px) {
   .pe-unitbar { left: 8px; top: 50px; max-width: calc(100% - 16px); }
   .pe-unitbar .pe-unit-title { max-width: none; }
-  .pe-has-units .pe-stack { padding-top: 94px; }
+  .pe-has-units .pe-stack { padding-top: calc(94px + var(--vy, 0px)); }
 }
 @media (max-width: 760px) {
   .pe-hide-sm { display: none; }
@@ -286,6 +301,7 @@
   .pe-unitbar { opacity: 0.94; }
 }
 @media (pointer: coarse) {
+  .pe-tool-hand, .pe-wheel { display: none !important; }
   .pe-handle { width: 36px; height: 36px; margin: -18px 0 0 -18px; }
   .pe-handle::after { inset: 11px; }
   .pe-handle.is-wrap::after { inset: 9px 14px; }
