@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 書式（線・塗り・文字）の読み書き v3.3.0 */
+/* PDF 注釈エディター 書式（線・塗り・文字）の読み書き v3.3.1 */
 /*
  * 部品の見た目は、図形でも文字でも PDF 由来でも、次の 1 つの形で扱う。
  *   { line: { color, width, dash, alpha } | null, fill: { color, alpha } | null, text: { color, alpha } | null }
