@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 書式（線・塗り・文字）の読み書き v3.3.1 */
+/* PDF 注釈エディター 書式（線・塗り・文字）の読み書き v3.4.0 */
 /*
  * 部品の見た目は、図形でも文字でも PDF 由来でも、次の 1 つの形で扱う。
  *   { line: { color, width, dash, alpha } | null, fill: { color, alpha } | null, text: { color, alpha } | null }
@@ -96,6 +96,41 @@
     return T.boxPath([b[0] - 0.4 * e, b[1] - 0.2 * e, b[2] + 0.4 * e, b[3] + 0.2 * e], color, low, Math.min(3, 0.25 * e));
   }
 
+  /** 塗りの上に載る文字を、読める色にする。塗りを外したときは、白抜きの文字に塗りの色を返す */
+  function readable(leaves, color, was) {
+    const plates = leaves.filter((l) => roles(l).fill && l.st.fill.css === color).map(M.leafBox).filter(Boolean);
+    return leaves.map((l) => {
+      if (!l.chars) return l;
+      const css = l.st.fill.css, b = M.leafBox(l);
+      if (!color) return was && was.color !== M.WHITE && css === M.WHITE ? paintLeaf(l, { text: { color: was.color } }) : l;
+      const x = b && (b[0] + b[2]) / 2, y = b && (b[1] + b[3]) / 2;
+      if (!b || !css || !plates.some((p) => x > p[0] && x < p[2] && y > p[1] && y < p[3]) || Math.abs(T.luminance(css) - T.luminance(color)) > 0.3) return l;
+      return paintLeaf(l, { text: { color: T.luminance(color) > 0.75 ? '#18181b' : M.WHITE } });
+    });
+  }
+  /** 文字をすべて囲む枠や面 */
+  function around(obj) {
+    const words = obj.leaves.filter((l) => l.chars).reduce((u, l) => M.unionBox(u, M.leafBox(l)), null);
+    return words && obj.leaves.filter((l) => (isClosed(l) || (roles(l).fill && l.st.fill.css !== M.WHITE && M.isContainer(l, M.leafBox(l)))) && M.contains(M.leafBox(l), words, 1.5)).pop();
+  }
+  const allChars = (obj, test) => T.textLines(T.upright(obj).obj).every((ln) => ln.chars.every((c) => c.u === ' ' || test(c)));
+  /** 「塗り＋白文字」か。文字がすべて塗りの上に載っていれば true */
+  const isPlate = (obj) => {
+    const f = read(obj);
+    if (!f.fill || !f.text || !obj.leaves.some((l) => roles(l).fill && l.st.fill.css !== M.WHITE)) return false;
+    const back = around(obj), ink = back && roles(back).fill && back.st.fill.css !== M.WHITE ? plateInk(back.st.fill.css) : !T.canEdit(obj) && M.WHITE;
+    if (ink && obj.leaves.every((l) => !l.chars || l.st.fill.css === ink)) return true;
+    return T.canEdit(obj) && allChars(obj, (c) => c.st.fl);
+  };
+  /** 塗りの上に載せる文字の色 */
+  const plateInk = (color) => (T.luminance(color) > 0.75 ? '#18181b' : M.WHITE);
+  /** 文字に塗り color を敷いて白抜きにする。color が null なら塗りを外し、塗りの色の文字に戻す */
+  async function setPlate(obj, color) {
+    if (!T.canEdit(obj) || around(obj)) return apply(obj, color ? { fill: { color }, text: { color: plateInk(color) } } : { fill: { color: null } });
+    const rows = T.textLines(T.upright(obj).obj).map((ln) => ln.chars.map(({ u, st }) => ({ u, st: color ? { ...st, fl: color, hl: undefined, color: plateInk(color) } : st.fl ? { ...st, fl: undefined, color: T.luminance(st.color) > T.luminance(st.fl) ? st.fl : st.color } : st })));
+    return T.applyLines(obj, rows);
+  }
+
   /**
    * 書式の一部を変える。patch は read と同じ形で、変える項目だけを書く（color: null は「なし」）。
    * all を渡すと、線・塗り・文字のすべてを同じ色にする。白い部分（下地や白抜き文字）は白のまま残す。
@@ -105,10 +140,11 @@
     let leaves = obj.leaves;
     if (all) leaves = leaves.map((l) => { const v = read({ leaves: [l] }), on = (k) => (v[k] && v[k].color !== M.WHITE ? { color: all } : undefined); return paintLeaf(l, { line: on('line'), fill: on('fill'), text: on('text') }) || l; });
     if (fill) {
-      const filled = leaves.some((l) => roles(l).fill), words = leaves.some((l) => l.chars);
+      const was = read(obj).fill, filled = leaves.some((l) => roles(l).fill), words = leaves.some((l) => l.chars);
       // 文字と一緒の枠は、塗ると文字を隠すことがあるので、面を別に敷く
       if (filled || !words) leaves = leaves.map((l) => paintLeaf(l, { fill }));
       else if (fill.color) leaves = [plate({ ...obj, leaves }, fill.color)].map((l) => paintLeaf(l, { fill })).concat(leaves);
+      if (words && !text && fill.color !== undefined) leaves = readable(leaves.filter(Boolean), fill.color, was);
     }
     if (line || text) leaves = leaves.map((l) => l && paintLeaf(l, { line, text }));
     const kept = leaves.filter(Boolean);
@@ -124,7 +160,7 @@
   /** 書式をコピーするときの控え。文字は大きさと書体まで含める */
   function copy(obj) {
     const f = read(obj), t = obj.leaves.find((l) => l.chars && l.chars.length);
-    if (f.text && t) { const s = T.leafStyle(t); f.text = { ...f.text, b: s.b, i: s.i, size: s.size, f: s.f }; }
+    if (f.text && t) { const s = T.leafStyle(t); f.text = { ...f.text, b: s.b, i: s.i, size: s.size, f: s.f }; if (T.canEdit(obj)) f.plate = T.textLines(T.upright(obj).obj)[0].chars[0].st.fl; }
     return f;
   }
   /** コピーした書式を当てる。相手にない種類の書式は無視する */
@@ -137,7 +173,10 @@
     const ink = f.text || (!now.line && f.line);
     if (now.text && ink) patch.text = { color: ink.color, alpha: ink.alpha };
     if (now.line && !f.line && f.text) patch.line = { color: f.text.color, alpha: f.text.alpha };
-    let out = apply(obj, patch);
+    // 塗りに載った文字の書式は、相手の文字全体に塗りを敷く。文字だけを白くしない
+    const plated = f.plate && now.text;
+    if (plated) patch.fill = patch.text = undefined;
+    let out = apply(plated ? await setPlate(obj, f.plate) : obj, patch);
     if (now.text && f.text && f.text.size && T.canEdit(out)) {
       const { b, i, size, f: face } = f.text;
       const rows = T.textLines(T.upright(out).obj).map((ln) => ln.chars.map((c) => ({ u: c.u, st: { ...c.st, b, i, size, ...(face !== 'orig' ? { f: face } : null) } })));
@@ -146,5 +185,5 @@
     return out;
   }
 
-  global.PdfPaint = { read, can, apply, copy, paste, roles };
+  global.PdfPaint = { read, can, apply, copy, paste, roles, isPlate, setPlate };
 })(window);

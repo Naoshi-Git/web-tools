@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 参照（模範解答・過去の答案・ほかの添削を横に出す） v3.3.1 */
+/* PDF 注釈エディター 参照（模範解答・過去の答案・ほかの添削を横に出す） v3.4.0 */
 /*
  * 参照する資料も、編集する PDF と同じ「区分」で扱う。つながった PDF でも 1 人 1 ファイルでも、
  * 編集中の生徒・ページに合わせて出したり、同じページを全員分並べたりできる。
@@ -236,20 +236,13 @@
   $('pe-ref-whole').addEventListener('click', () => setFit('page'));
   follow.addEventListener('change', () => { at = ''; align(); });
   $('pe-ref-reload').addEventListener('click', () => { docsOf(srcSel.value).forEach(drop); show(true); });
-  view.addEventListener('wheel', (e) => {
-    if (!e.ctrlKey && !e.metaKey) return;
-    e.preventDefault();
-    zoomTo(zoom * Math.exp(-clamp(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY, -80, 80) * 0.006), e.clientX, e.clientY);
-  }, { passive: false });
-  // 2 本指の拡大と、マウスで掴んでの移動
-  let pinch = null, grab = null;
+  // 参照は選ぶものがないので、左ドラッグでも送れる
+  window.WebToolsViewport.attach(view, { active: () => items.length > 0, hand: () => true, zoom: () => zoom, zoomTo });
+  let pinch = null;
   const two = (t) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2, d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) });
   view.addEventListener('touchstart', (e) => { if (e.touches.length === 2) { e.preventDefault(); pinch = { ...two(e.touches), zoom }; } }, { passive: false });
   view.addEventListener('touchmove', (e) => { if (!pinch || e.touches.length < 2) return; e.preventDefault(); const m = two(e.touches); zoomTo(pinch.zoom * m.d / pinch.d, m.x, m.y); view.scrollLeft -= m.x - pinch.x; view.scrollTop -= m.y - pinch.y; pinch.x = m.x; pinch.y = m.y; }, { passive: false });
   ['touchend', 'touchcancel'].forEach((t) => view.addEventListener(t, (e) => { if (e.touches.length < 2) pinch = null; }));
-  view.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse' && e.button === 0 && e.target.closest('.pe-ref-item')) { grab = { x: e.clientX, y: e.clientY }; view.setPointerCapture(e.pointerId); } });
-  view.addEventListener('pointermove', (e) => { if (!grab) return; view.scrollLeft -= e.clientX - grab.x; view.scrollTop -= e.clientY - grab.y; grab = { x: e.clientX, y: e.clientY }; });
-  ['pointerup', 'pointercancel'].forEach((t) => view.addEventListener(t, () => { grab = null; }));
   let size = '';
   new ResizeObserver(() => { const s = view.clientWidth + 'x' + (fit === 'page' ? view.clientHeight : ''); if (s === size || !view.clientWidth) return; size = s; requestAnimationFrame(() => rescale(() => {})); }).observe(view);
 

@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 文字エンジン v3.3.1 */
+/* PDF 注釈エディター 文字エンジン v3.4.0 */
 /*
  * 文字の読み取り（行・書式）、組み直し、折り返し、同梱フォントの読み込みを受け持つ。
  * 書式は 1 文字ごとに { src, f, b, i, u, s, hl, color, size } で持つ。
@@ -218,13 +218,23 @@
     };
   }
 
-  const DECOR = ['u', 's', 'hl'];
+  // u: 下線 / s: 取り消し線 / hl: マーカー / fl: 塗りの上に載せた明るい文字（赤地に白抜きの「Point」など）
+  // fk は書式ではなく、その塗りの leaf の番号（重なっていれば下から順に）。組み直すときに元の形を引き継ぐ
+  const DECOR = ['u', 's', 'hl', 'fl'];
   const luminance = (css) => { const v = [1, 3, 5].map((k) => parseInt(css.substr(k, 2), 16) / 255); return 0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]; };
+  /** 塗り plate の上に載せた、塗りより明るい文字か */
+  const onPlate = (color, plate) => luminance(color) > luminance(plate) + 0.25;
+  /** 文字が塗り leaf に載っているか。明るい塗りは、角丸で濃い文字のもの（このツールが作る形）だけを塗りとみなす */
+  const rides = (color, leaf) => { const c = leaf.st.fill.css; return onPlate(color, c) || (color === '#18181b' && luminance(c) > 0.5 && leaf.segs.some((s) => s[0] === 'C')); };
   function decorKind(l, b, line) {
     if (l.kind !== 'path' || l.raster || !b || b[2] <= line.x + 0.5 || b[0] >= line.x1 - 0.5) return null;
     const e = line.size, y = (b[1] + b[3]) / 2 - line.y, h = b[3] - b[1];
     if (M.thinH(b) && h < Math.max(3, 0.3 * e)) return y > -0.42 * e && y < 0.14 * e ? 'u' : y >= 0.14 * e && y < 0.55 * e ? 's' : null;
     const c = l.st.fill.css;
+    if (l.fill && c && c !== M.WHITE && h > 0.85 * e && h < 2.4 * e && y > 0 && y < 0.75 * e && M.isContainer(l, b)) {
+      const on = line.items.filter((i) => { const m = (i.x + i.x1) / 2; return m > b[0] && m < b[2]; });
+      if (on.length && on.every((i) => rides(i.st.color, l))) return 'fl';
+    }
     if (l.fill && !l.stroke && c && c !== M.WHITE && luminance(c) > 0.62 && h > 0.6 * e && h < 1.8 * e && y > 0 && y < 0.75 * e && l.segs.length <= 6) return 'hl';
     return null;
   }
@@ -280,7 +290,7 @@
       }
       // 編集欄に出す文字。離れた英単語の間には仮の空白（join: true）を挟む
       ln.chars = [];
-      const flags = (x) => { const o = {}; for (const { t, b } of ln.decor) if (x > b[0] - 0.05 && x < b[2] + 0.05) o[t] = t === 'hl' ? null : true; for (const { t, l, b } of ln.decor) if (t === 'hl' && x > b[0] && x < b[2]) o.hl = l.st.fill.css; return o; };
+      const flags = (x, color) => { const o = {}; for (const { t, b } of ln.decor) if (x > b[0] - 0.05 && x < b[2] + 0.05) if (t === 'u' || t === 's') o[t] = true; for (const { t, l, b } of ln.decor) if ((t === 'hl' || (t === 'fl' && rides(color, l))) && x > b[0] && x < b[2]) { o[t] = l.st.fill.css; if (t === 'fl') o.fk = (o.fk ? o.fk + ',' : '') + l.id; } return o; };
       ln.items.forEach((it, li) => {
         const next = ln.items[li + 1];
         it.leaf.chars.forEach((c) => {
@@ -288,11 +298,19 @@
           us.forEach((u, k) => {
             const w = (c.x1 - c.x0) / us.length;
             const x0 = M.apply(it.f, c.x0 + w * k, 0)[0], x1 = M.apply(it.f, c.x0 + w * (k + 1), 0)[0];
-            ln.chars.push({ u, li, x0, x1, st: { ...it.st, ...flags((x0 + x1) / 2) } });
+            ln.chars.push({ u, li, x0, x1, st: { ...it.st, ...flags((x0 + x1) / 2, it.st.color) } });
           });
         });
         const last = ln.chars[ln.chars.length - 1];
-        if (next && next.x - it.x1 > 0.18 * it.size && isLatin(last && last.u) && isLatin((next.leaf.chars[0] || {}).u)) ln.chars.push({ u: ' ', li, join: true, x0: it.x1, x1: next.x, st: { ...it.st, ...flags((it.x1 + next.x) / 2) } });
+        if (next && next.x - it.x1 > 0.18 * it.size && isLatin(last && last.u) && isLatin((next.leaf.chars[0] || {}).u)) ln.chars.push({ u: ' ', li, join: true, x0: it.x1, x1: next.x, st: { ...it.st, ...flags((it.x1 + next.x) / 2, it.st.color) } });
+      });
+      // 仮の空白は、両側が同じ塗りのときだけ塗りに含める。塗りの外では、続けて打った字が白地に白くならない色にする
+      ln.chars.forEach((c, k) => {
+        if (!c.join) return;
+        const a = ln.chars[k - 1].st, b = (ln.chars[k + 1] || c).st;
+        if (!a.fl || a.fk === b.fk) return;
+        c.st.fl = c.st.fk = undefined;
+        c.st.color = b.fl ? (luminance(a.color) > luminance(a.fl) ? a.fl : a.color) : b.color;
       });
       ln.text = ln.chars.map((c) => c.u).join('');
     }
@@ -305,7 +323,10 @@
     return { ...st, fill: p.fill, stroke: p.stroke };
   }
   const mainKey = (s) => [s.f, !!s.b, !!s.i, (+s.size).toFixed(1), s.color].join('|');
-  const runKey = (s) => s.src + '|' + mainKey(s);
+  const plateKey = (s) => (s.fl ? s.fl + (s.fk || '') : '');
+  const runKey = (s) => s.src + '|' + mainKey(s) + '|' + plateKey(s);
+  /** 塗りの端が隣の字に重ならないように空ける幅 */
+  const plateGap = (a, b) => (a && b && plateKey(a.st) !== plateKey(b.st) ? (a.u === ' ' || b.u === ' ' ? 0.14 : a.st.fl && b.st.fl ? 0.7 : 0.36) * Math.max(a.st.size, b.st.size) : 0);
 
   /** 元と同じフォントで text を組む。元の PDF のフォントに字が足りなければ null */
   function originalLeaf(like, text) {
@@ -374,8 +395,9 @@
       if (last && last.key === runKey(c.st)) last.chars.push(c); else runs.push({ key: runKey(c.st), st: c.st, chars: [c] });
     }
     const leaves = [], pos = [];
-    for (const r of runs) {
-      const like = likes.get(r.st.src);
+    for (const [k, r] of runs.entries()) {
+      const like = likes.get(r.st.src), gap = k ? plateGap(runs[k - 1].chars[runs[k - 1].chars.length - 1], r.chars[0]) : 0;
+      if (gap) cursor = [cursor[0] + gap, cursor[1]];
       const start = cursor;
       const made = await makeRun(r.chars.map((c) => c.u).join(''), r.st, cursor, like, order === undefined ? (like ? like.order : 1e9 + M.nextLeafId()) : order);
       leaves.push(...made.leaves);
@@ -399,17 +421,40 @@
       : [['M', x0, y0], ['L', x1, y0], ['L', x1, y1], ['L', x0, y1], ['Z']];
     return { id: M.nextLeafId(), kind: 'path', st: M.plainState(css, 1), m: M.I, order, segs, fill: true, stroke: false, rule: 'nonzero', isNew: true };
   }
-  /** 下線・取り消し線・ハイライトを、文字の書式から作る */
+  /** 塗りの形（角丸や縁）と文字までの余白を、組み直した文字に合わせる */
+  function plateOf(d, line) {
+    const cs = line.chars.filter((c) => c.u !== ' ' && c.st.fl && c.st.fk && c.st.fk.split(',').includes(String(d.l.id)));
+    if (!cs.length) return null;
+    return { leaf: d.l, b: d.b, size: Math.max(...cs.map((c) => c.st.size)), left: Math.max(0, Math.min(...cs.map((c) => c.x0)) - d.b[0]), right: Math.max(0, d.b[2] - Math.max(...cs.map((c) => c.x1))), low: d.b[1] - line.y, high: d.b[3] - line.y };
+  }
+  const platesOf = (lines) => new Map(lines.flatMap((ln) => ln.decor.filter((d) => d.t === 'fl').map((d) => plateOf(d, ln))).filter(Boolean).map((p) => [String(p.leaf.id), p]));
+  /** 塗りを run の文字に合わせる。隣に字があれば、そこへかぶらない余白にとどめる。tint: 色も合わせるか（重なった塗りは一番上だけ） */
+  function fitPlate(p, run, y, tint) {
+    const room = (pad, gap) => Math.min(pad, Math.max(0.3 * run.size, gap));
+    const k = run.size / p.size, to = [run.x0 - room(p.left * k, run.x0 - run.prev), y + p.low * k, run.x1 + room(p.right * k, run.next - run.x1), y + p.high * k], w = M.bakePath(p.leaf), b = M.leafBox(w);
+    // 丸は比で、角丸の四角は角の形を保ったまま伸ばす
+    const round = !w.segs.some((s) => s[0] === 'L'), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    const at = (v, lo, hi, c, a, z) => (round ? a + (v - lo) / (hi - lo || 1) * (z - a) : v > c ? z + v - hi : a + v - lo);
+    const st = { ...w.st, clips: [] };
+    return { ...w, id: M.nextLeafId(), _raw: undefined, shape: undefined, annot: undefined, isNew: true, segs: M.mapSegs(w.segs, (x, yy) => [at(x, b[0], b[2], cx, to[0], to[2]), at(yy, b[1], b[3], cy, to[1], to[3])]), st: !tint || st.fill.css === run.css ? st : fillState(st, run.css) };
+  }
+  /** 下線・取り消し線・マーカー・塗りを、文字の書式から作る */
   function makeDecor(chars, y, types, order, like = {}) {
     const out = [];
     for (const t of types) {
       let run = null;
-      const flush = () => {
+      const ink = (c) => c.u !== ' ';
+      const flush = (k) => {
         if (!run) return;
         const old = like[t];
         const e = run.size;
         const [x0, x1] = [run.x0, run.x1];
-        if (t === 'hl') out.push(boxPath([x0, y - 0.2 * e, x1, y + 0.92 * e], run.css, order - 5e-4));
+        if (t === 'fl') {
+          run.next = (chars.slice(k).find(ink) || { x0: Infinity }).x0;
+          const own = old && run.fk ? run.fk.split(',').map((id) => old.get(id)).filter(Boolean) : [];
+          if (own.length) out.push(...own.map((p, n) => fitPlate(p, run, y, n === own.length - 1)));
+          else out.push(boxPath([x0 - 0.3 * e, y - 0.26 * e, x1 + 0.3 * e, y + 0.98 * e], run.css, order - 5e-4, 0.2 * e));
+        } else if (t === 'hl') out.push(boxPath([x0, y - 0.2 * e, x1, y + 0.92 * e], run.css, order - 5e-4));
         else {
           const yy = old ? y + old.dy : t === 'u' ? y - 0.16 * e : y + 0.3 * e;
           const leaf = M.shapeLeaf({ type: 'line', pts: [[x0, yy], [x1, yy]], css: old ? old.css : run.css, lw: old ? old.lw : Math.max(0.5, 0.06 * e) });
@@ -419,13 +464,18 @@
         }
         run = null;
       };
-      for (const c of chars) {
-        const on = c.st[t], css = t === 'hl' ? c.st.hl : c.st.color;
-        if (!on) { flush(); continue; }
-        if (run && (run.css !== css || c.x0 - run.x1 > 0.6 * run.size)) flush();
-        if (!run) run = { x0: c.x0, x1: c.x1, css, size: c.st.size }; else { run.x1 = Math.max(run.x1, c.x1); run.size = Math.max(run.size, c.st.size); }
+      for (const [k, c] of chars.entries()) {
+        const on = c.st[t], css = t === 'hl' || t === 'fl' ? c.st[t] : c.st.color;
+        if (!on) { flush(k); continue; }
+        const fk = t === 'fl' ? c.st.fk : undefined;
+        if (t === 'fl' && !ink(c)) { if (run) run.end = c.x1; continue; }                       // 塗りの幅は、端の空白を数えない
+        // 字間が広くても、もとが同じ塗りなら切らない
+        if (run && (run.css !== css || (fk && run.fk && fk !== run.fk) || (c.x0 - run.end > 0.6 * run.size && !(fk && fk === run.fk)))) flush(k);
+        if (run && fk) run.fk = fk;
+        if (run) run.end = c.x1;
+        if (!run) run = { x0: c.x0, x1: c.x1, end: c.x1, css, size: c.st.size, fk, prev: t === 'fl' ? (chars.slice(0, k).reverse().find(ink) || { x1: -Infinity }).x1 : 0 }; else { run.x1 = Math.max(run.x1, c.x1); run.size = Math.max(run.size, c.st.size); }
       }
-      flush();
+      flush(chars.length);
     }
     return out;
   }
@@ -435,13 +485,13 @@
   /** 単純な実線か。波線・破線や、文字のない所まで伸びた線は、作り直さず伸縮で追従させる */
   function plainDecor(d, line) {
     const { l, b, t } = d;
-    if (t === 'hl') return true;
+    if (t === 'hl' || t === 'fl') return true;
     if (b[0] < line.x - 0.6 * line.size || b[2] > line.x1 + 0.6 * line.size) return false;
     return l.segs.length <= 6 && !(l.stroke && l.st.d) && !(l.shape && l.shape.dash && l.shape.dash !== 'solid');
   }
 
   /** 1行の編集。変わった部分に重なる leaf だけ組み直し、右側は幅の差だけずらす */
-  async function editLine(obj, line, next, likes) {
+  async function editLine(obj, line, next, likes, plates) {
     const old = line.chars;
     const redo = new Set();
     for (const t of DECOR) {
@@ -457,7 +507,7 @@
     let z = 0;
     while (z < old.length - a && z < next.length - a && sameChar(old[old.length - 1 - z], next[next.length - 1 - z])) z++;
     let leaves = [], pos;
-    const order = line.leaves[0].order;
+    const order = Math.min(...line.leaves.map((l) => l.order));   // 塗りやマーカーは、行のどの文字よりも下に敷く
     if (a === old.length && a === next.length) {
       pos = old.map((c, k) => ({ ...c, st: next[k].st }));
       leaves = obj.leaves.filter((l) => !gone.has(l.id));
@@ -497,7 +547,8 @@
     }
     if (redo.size) {
       const like = {};
-      for (const d of line.decor) if (redo.has(d.t) && d.t !== 'hl') like[d.t] = { dy: (d.b[1] + d.b[3]) / 2 - line.y, css: M.mainColor(d.l), lw: Math.max(0.3, d.b[3] - d.b[1]) };
+      for (const d of line.decor) if (redo.has(d.t) && (d.t === 'u' || d.t === 's')) like[d.t] = { dy: (d.b[1] + d.b[3]) / 2 - line.y, css: M.mainColor(d.l), lw: Math.max(0.3, d.b[3] - d.b[1]) };
+      like.fl = plates;
       leaves = leaves.concat(makeDecor(pos, line.y, [...redo], order, like));
     }
     return { ...obj, leaves: sortLeaves(leaves), _box: undefined };
@@ -534,14 +585,16 @@
     while (s < lines.length - p && s < next.length - p && sameLine(lines[lines.length - 1 - s], next[next.length - 1 - s])) s++;
     const mOld = lines.length - p - s, mNew = next.length - p - s, lead = leadOf(lines);
     const tb = textBox(start);
-    const boxes = start.leaves.filter((l) => l.kind === 'path' && !l.raster && M.isContainer(l, M.leafBox(l)) && M.contains(M.leafBox(l), tb, 1.5));
+    const shapes = platesOf(lines);
+    const own = new Set(lines.flatMap((l) => l.decor.filter((d) => d.t === 'fl').map((d) => d.l.id)));   // 行の中の塗りは、行と一緒に動かす
+    const boxes = start.leaves.filter((l) => l.kind === 'path' && !l.raster && !own.has(l.id) && M.isContainer(l, M.leafBox(l)) && M.contains(M.leafBox(l), tb, 1.5));
     // 白抜き文字の下地。白い文字がなくなったら一緒に外す
     const isWhite = (l) => leafStyle(l).color === M.WHITE, words = start.leaves.filter((l) => l.chars && l.chars.length);
     const over = (p, ls) => { const b = M.leafBox(p); return ls.filter((l) => { const t = M.leafBox(l); return t && t[0] < b[2] && t[2] > b[0] && t[1] < b[3] && t[3] > b[1]; }); };
     const plates = new Set(start.leaves.filter((l) => l.kind === 'path' && l.fill && over(l, words).some(isWhite)).map((l) => l.id));
     const mixed = words.some((l) => !isWhite(l));
     let obj = start;
-    for (let k = 0; k < Math.min(mOld, mNew); k++) obj = await editLine(obj, lines[p + k], next[p + k], likes);
+    for (let k = 0; k < Math.min(mOld, mNew); k++) obj = await editLine(obj, lines[p + k], next[p + k], likes, shapes);
     // 行が減ったら、その行の文字と下線を外す
     if (mOld > mNew) {
       const dead = new Set(lines.slice(p + mNew, p + mOld).flatMap((l) => l.leaves.concat(l.decor.map((d) => d.l))).map((l) => l.id));
@@ -565,7 +618,7 @@
         const y = top - lead * (k - mOld + 1);
         const made = await makeLine(chars, [ref.x, y], likes, ref.leaves[0].order);
         breakAt(made, true);
-        fresh.push(...made.leaves, ...makeDecor(made.chars, y, DECOR, ref.leaves[0].order));
+        fresh.push(...made.leaves, ...makeDecor(made.chars, y, DECOR, ref.leaves[0].order, { fl: shapes }));
       }
       obj = { ...obj, leaves: sortLeaves(obj.leaves.concat(fresh)), _box: undefined };
     }
@@ -620,10 +673,12 @@
       if (glue) units[units.length - 1].push(c); else units.push([c]);
     });
     const rows = [[]];
-    let x = 0;
+    let x = 0, last = null;
     for (const u of units) {
       const ws = [];
       for (const c of u) ws.push(await charWidth(c, likes));
+      ws[0] += x ? plateGap(last, u[0]) : 0;
+      last = u[u.length - 1];
       const w = ws.reduce((a, b) => a + b, 0);
       const blank = u.every((c) => c.u === ' ');
       if (x + w > width && x > 0 && !blank) { rows.push([]); x = 0; }
@@ -654,9 +709,12 @@
       const prev = lines[k - 1];
       const br = l.leaves[0].br;
       const cont = prev && br !== undefined ? !br : prev && prev.x1 > right - 2.6 * prev.size && lines.length > 1 && !ITEM.test(l.text) && Math.abs(l.size - prev.size) < 0.15 * l.size;
-      const cs = l.chars.map((c) => ({ u: c.u, st: c.st }));
+      let cs = l.chars.map((c) => ({ u: c.u, st: c.st }));
       if (cont) {
         const last = out[out.length - 1], e = last[last.length - 1];
+        // 行をまたいで続く塗りは、つなぎ直したときに 1 つの塗りにする
+        const st = cs[0] && cs[0].st;
+        if (e && st && st.fl && st.fl === e.st.fl && st.fk !== e.st.fk) cs = cs.map((c) => (c.st.fk === st.fk && c.st.fl ? { u: c.u, st: { ...c.st, fk: e.st.fk } } : c));
         if (e && isLatin(e.u) && cs[0] && isLatin(cs[0].u) && e.u !== '-') last.push({ u: ' ', st: e.st });
         last.push(...cs);
       } else out.push(cs);
@@ -664,7 +722,7 @@
     return out;
   }
   async function reflowUpright(obj, width) {
-    const lines = textLines(obj), lead = leadOf(lines), order = lines[0].leaves[0].order;
+    const lines = textLines(obj), lead = leadOf(lines), order = lines[0].leaves[0].order, like = { fl: platesOf(lines) };
     const likes = new Map(obj.leaves.filter((l) => l.chars).map((l) => [l.id, l]));
     const drop = new Set(lines.flatMap((l) => l.leaves.concat(l.decor.map((d) => d.l))).map((l) => l.id));
     const x = Math.min(...lines.map((l) => l.x));
@@ -676,7 +734,7 @@
         if (row.length) {
           const made = await makeLine(row, [x, y], likes, order);
           breakAt(made, row === rows[0]);
-          fresh.push(...made.leaves, ...makeDecor(made.chars, y, DECOR, order));
+          fresh.push(...made.leaves, ...makeDecor(made.chars, y, DECOR, order, like));
         }
         y -= lead;
       }
@@ -759,6 +817,6 @@
 
   global.PdfText = {
     host, FAMILY, chosen, loadScript, loadFont, layoutText, placeText, leafStyle, familyOf, fontLabel, fontReport, missingChars, addUserFont, thin, leafMatrix,
-    canEdit, canReflow, upright, textLines, textBox, applyLines, reflow, compose, boxPath, bundledLeaf, splitByFont, originalFace
+    luminance, canEdit, canReflow, upright, textLines, textBox, applyLines, reflow, compose, boxPath, bundledLeaf, splitByFont, originalFace
   };
 })(window);

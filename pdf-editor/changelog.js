@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 修正ログ（JSON） v3.3.1 */
+/* PDF 注釈エディター 修正ログ（JSON） v3.4.0 */
 /*
  * 開いた直後の部品と今の部品を比べ、何をどう直したかを書き出す。操作の途中経過ではなく結果の差なので、
  * 元に戻した操作は残らない。座標は見たままのページの左上を原点とする pt。
@@ -32,7 +32,7 @@
       out.fonts = uniq(texts.map(T.fontLabel));
       out.sizes = [...new Set(st.map((s) => s.size))];
       const deco = { bold: st.some((s) => s.b), italic: st.some((s) => s.i) };
-      if (lines) for (const [k, n] of [['u', 'underline'], ['s', 'strike'], ['hl', 'highlight']]) deco[n] = lines.some((l) => l.chars.some((c) => c.st[k]));
+      if (lines) for (const [k, n] of [['u', 'underline'], ['s', 'strike'], ['hl', 'highlight'], ['fl', 'plate']]) deco[n] = lines.some((l) => l.chars.some((c) => c.st[k]));
       out.style = Object.keys(deco).filter((k) => deco[k]);
     }
     const f = Paint.read(o), tone = (v) => v && { color: v.color, ...(v.alpha < 1 ? { alpha: Math.round(v.alpha * 100) / 100 } : null) };

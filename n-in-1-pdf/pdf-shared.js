@@ -1,4 +1,4 @@
-/* N-in-1 PDF shared runtime v3.3.1 */
+/* N-in-1 PDF shared runtime v3.4.0 */
 (function (global) {
   'use strict';
 
@@ -97,7 +97,7 @@
         cache.delete(cacheKey);
       }
     }
-    async function get(doc, pageIndex, scaleKey) {
+    async function get(doc, pageIndex, scaleKey, width = maxWidth) {
       const cacheKey = key(doc.id, pageIndex, scaleKey);
       if (cache.has(cacheKey)) return cache.get(cacheKey);
       if (inFlightRenders.has(cacheKey)) return inFlightRenders.get(cacheKey);
@@ -105,7 +105,7 @@
       const promise = (async () => {
         const page = await pdfSnapshot.getPage(pageIndex + 1);
         const baseViewport = page.getViewport({ scale: 1 });
-        const scale = Math.min(maxWidth / Math.max(1, baseViewport.width), maxScale);
+        const scale = Math.min(width / Math.max(1, baseViewport.width), maxScale);
         const viewport = page.getViewport({ scale });
         const canvasW = Math.max(1, Math.round(viewport.width));
         const canvasH = Math.max(1, Math.round(viewport.height));
