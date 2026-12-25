@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="no-referrer">
-  <script src="../shared/t3-boot.js?v=3.3.1"></script>
+  <script src="../shared/t3-boot.js?v=3.4.0"></script>
   <title>使い方ガイド — N-in-1 PDF — Web Tools</title>
   <link rel="icon" type="image/png" sizes="96x96" href="../shared/icons/icon-pdf-96.png">
   <link rel="icon" type="image/svg+xml" sizes="any" href="../shared/icons/favicon-pdf.svg">
@@ -20,17 +20,17 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta property="og:url" content="https://naoshi-git.github.io/web-tools/n-in-1-pdf/guide.html" />
   <meta property="og:type" content="website" />
-  <link rel="preload" as="fetch" href="../shared/apps.json?v=3.3.1" crossorigin>
+  <link rel="preload" as="fetch" href="../shared/apps.json?v=3.4.0" crossorigin>
 
   <!-- Fonts & Shared T3 UI -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="../shared/t3-ui.css?v=3.3.1">
-  <link rel="stylesheet" href="styles.css?v=3.3.1">
+  <link rel="stylesheet" href="../shared/t3-ui.css?v=3.4.0">
+  <link rel="stylesheet" href="styles.css?v=3.4.0">
 </head>
-<body data-app-name="PDF 使い方ガイド" data-app-version="3.3.1">
+<body data-app-name="PDF 使い方ガイド" data-app-version="3.4.0">
   <a class="t3-skip-link" href="#t3-main-content">メインコンテンツへスキップ</a>
   <div class="t3-shell">
     <!-- Hierarchical Resizable Sidebar -->
@@ -69,6 +69,7 @@
           <nav class="guide-toc" aria-label="目次">
             <a href="#step-load">読み込み・設定</a>
             <a href="#step-page-ops">ページ操作</a>
+            <a href="#step-view">画面の操作</a>
             <a href="#step-a3">A3拡大・見開き</a>
             <a href="#step-export">書き出し・印刷</a>
             <a href="#step-privacy">保存とプライバシー</a>
@@ -80,7 +81,7 @@
               <h2>ファイルの読み込み・設定パネル</h2>
             </div>
             <p class="guide-p">ウィンドウ内のどこへでも PDF ファイルをドラッグ＆ドロップするか、中央の「PDFを開く」または上部ヘッダーの「PDFを開く」ボタンから読み込んでください。</p>
-            <p class="guide-p">ヘッダー右上の <strong>スライダーアイコン</strong> からコンパクトな設定ポップオーバーを開閉でき、プレビューを広く保ったまま 2-up / 4-up / 6-up / 8-up、用紙サイズ、格子（列×行）、余白・間隔、ページ範囲、区切り線を調整できます。右端の <strong>パネルアイコン</strong> からは「エクスプローラー」と「出力サマリー」のサイドドロワーを開けます。</p>
+            <p class="guide-p">ヘッダー右上の <strong>スライダーアイコン</strong> からコンパクトな設定ポップオーバーを開閉でき、プレビューを広く保ったまま 2-up / 4-up / 6-up / 8-up、用紙サイズ、格子（列×行）、余白・間隔、ページ範囲、区切り線を調整できます。右端の <strong>パネルアイコン</strong> からは「エクスプローラー」と「出力サマリー」のサイドドロワーを開けます。N-in-1 PDF では、その左のボタンで下のパネルも開けます。全ページの一覧が横に並び、各パネルの見出しにあるボタンで、欄を右と下の間で移せます。</p>
           </section>
 
           <section id="step-page-ops" class="t3-card t3-card-padded">
@@ -88,16 +89,17 @@
               <span class="guide-step-num">2</span>
               <h2>個別ページの調整</h2>
             </div>
-            <p class="guide-p">プレビュー上の各ページにマウスカーソルを重ねると、操作ツールバーが表示されます。エクスプローラーの「90°回転」ボタンを押すたびに、そのページが時計回りに90°回転します。</p>
+            <p class="guide-p">N-in-1 PDF では、紙面か下のページ一覧でページをクリックして選びます。Shift で範囲、Ctrl で追加、紙面の空いたところからのドラッグで囲んで選べます。選んだページはドラッグで並べ替えられ、別の PDF の中へも移せます。下に出るバーか右クリックのメニューから、回転・複製・空白の挿入・除外ができます。</p>
+            <p class="guide-p">操作は <kbd>Ctrl</kbd>+<kbd>Z</kbd> で元に戻し、<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> でやり直せます。レイアウト設定の変更や、PDF を一覧から外した操作も戻せます。「クリア」だけは戻せません。A3拡大では、ページにマウスを重ねると操作のボタンが出ます。</p>
 
             <div class="guide-diagram" aria-hidden="true">
               <div class="guide-box">ページ 1</div>
               <span class="guide-arrow">→</span>
               <div class="guide-box is-action">除外</div>
               <span class="guide-arrow">→</span>
-              <div class="guide-box is-skip">除外トレイへ移動</div>
+              <div class="guide-box is-skip">一覧に残る</div>
             </div>
-            <p class="guide-p"><strong>除外</strong>：表紙や不要なページを取り除き、後続ページを自動で前詰めします。除外したページは右パネルの「エクスプローラー」タブ下部の「除外されたページ」からいつでも個別または一括で復元できます。</p>
+            <p class="guide-p"><strong>除外</strong>：表紙や不要なページを取り除き、後続ページを自動で前詰めします。除外したページはエクスプローラーと下のページ一覧に薄く残り、いつでも個別または一括で戻せます。</p>
 
             <div class="guide-diagram" aria-hidden="true">
               <div class="guide-box">ページ 2</div>
@@ -110,9 +112,22 @@
             <p class="guide-p"><strong>空白挿入</strong>：選択ページの手前にダミーの空白枠を挿入し、後続ページを後ろへ送ります。両面印刷の見開き位置を揃えたいときに便利です。</p>
           </section>
 
-          <section id="step-a3" class="t3-card t3-card-padded">
+          <section id="step-view" class="t3-card t3-card-padded">
             <div class="guide-card-head">
               <span class="guide-step-num">3</span>
+              <h2>画面の操作</h2>
+            </div>
+            <ul class="guide-feature-list">
+              <li><strong>紙面を送る</strong><span>中ボタンか右ボタンのドラッグ、または Space を押しながらのドラッグ。H で手のひら、V で選択に切り替わります。</span></li>
+              <li><strong>拡大縮小</strong><span>Ctrl＋ホイール、または ＋／−。Shift+0 で実寸、Shift+1 でシート全体、Shift+2 で選んだページに合わせます。</span></li>
+              <li><strong>ホイールの動き</strong><span>右上のマウスの印か設定で、ホイールだけで拡大縮小する動きに変えられます。このときは Shift＋ホイールで上下に送ります。PDF ツールのすべてに同じ設定が効きます。</span></li>
+              <li><strong>選んだページの操作</strong><span>Alt+←／→ で前後へ移動、R で回転、B で前に空白、Ctrl+D で複製、Delete で除外、Ctrl+A ですべて選択、Esc で解除。</span></li>
+            </ul>
+          </section>
+
+          <section id="step-a3" class="t3-card t3-card-padded">
+            <div class="guide-card-head">
+              <span class="guide-step-num">4</span>
               <h2>A3拡大・見開きPDF の使い方</h2>
             </div>
             <ul class="guide-feature-list">
@@ -133,7 +148,7 @@
 
           <section id="step-export" class="t3-card t3-card-padded">
             <div class="guide-card-head">
-              <span class="guide-step-num">4</span>
+              <span class="guide-step-num">5</span>
               <h2>書き出し・高品質印刷</h2>
             </div>
             <ul class="guide-feature-list">
@@ -150,12 +165,13 @@
 
           <section id="step-privacy" class="guide-note">
             <strong>ローカル処理と自動復元</strong>
-            <p>PDFはブラウザ内で処理します。元PDFの合計が25 MB以下の場合は、ページの並び順や回転を含む編集内容をブラウザに保存し、再読み込み時に復元します。サイドバーの設定でキャッシュをオフにすると、新規保存と自動復元を停止します。すでに保存したデータは設定の「キャッシュをクリア」で消去できます。</p>
+            <p>PDFはブラウザ内で処理します。元PDFの合計が60 MB以下（A3拡大では25 MB以下）の場合は、ページの並び順や回転を含む編集内容をブラウザに保存し、再読み込み時に復元します。サイドバーの設定でキャッシュをオフにすると、新規保存と自動復元を停止します。すでに保存したデータは設定の「キャッシュをクリア」で消去できます。</p>
+            <p>N-in-1 PDF の出力サマリーにある「作業をバックアップ」では、PDF・並び・設定を 1 つの JSON にまとめて保存できます。別の端末でも、そのファイルを読み込めば続きから作業できます。中に PDF そのものが入るため、渡す相手には注意してください。</p>
           </section>
         </article>
       </div>
     </main>
   </div>
-  <script src="../shared/t3-ui.js?v=3.3.1"></script>
+  <script src="../shared/t3-ui.js?v=3.4.0"></script>
 </body>
 </html>

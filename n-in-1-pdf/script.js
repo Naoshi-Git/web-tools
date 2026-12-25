@@ -1,10 +1,10 @@
 /**
- * N-in-1 PDF Layout Generator v3.3.1
+ * N-in-1 PDF Layout Generator v3.4.0
  * - Multi-PDF loading, merging (including 1-up 1-page PDF merge), and PDF-level reordering
  * - Obsidian-inspired 3-level Explorer Tree (PDF > Sheet > Page) via N1ExplorerModel & N1ExplorerUI
  * - In-place hidden/excluded pages, blank page insertion, page duplication, sheet & page reordering
  * - Strict no-cross-PDF N-in-1 imposition (each PDF generates its own sheets)
- * - Explicit Clear PDF / Clear Cache action + IndexedDB auto-restore (`n1pdf-last-files`, <= 25 MB)
+ * - Explicit Clear PDF / Clear Cache action + IndexedDB auto-restore (`n1pdf-last-files`, <= 60 MB)
  * - Vector-preserving multi-PDF export & high-quality print via pdf-lib
  */
 (function () {
@@ -22,7 +22,7 @@
   const LAST_FILES_CACHE_KEY = 'n1pdf-last-files';
   const WORKSPACE_STATE_CACHE_KEY = 'n1pdf-workspace-state';
   const LEGACY_LAST_FILE_CACHE_KEY = 'n1pdf-last-file';
-  const MAX_PDF_CACHE_BYTES = 25 * 1024 * 1024; // 25 MB
+  const MAX_PDF_CACHE_BYTES = 60 * 1024 * 1024; // 保管庫（全体で 80 MB）に収まる大きさ
 
   const DEFAULT_SETTINGS = Object.freeze({
     paperSize: 'A4',
@@ -77,10 +77,13 @@
   const PAGE_NUMBER_SIZE_PT = 9;
   const PAGE_NUMBER_BASELINE_PT = 5;
   let pageRangeStr = '';
-  let uiZoom = 1.0;
   let previewCols = DEFAULT_SETTINGS.previewCols;
   let cacheStatusText = '待機中';
   let filesCacheDirty = false;
+  let lastSources = '';
+  let savedSourceKey = '';        // 保管済みの元 PDF の組
+  const bus = new EventTarget();  // workbench.js への知らせ（render / selection / history）
+  const emit = (type) => bus.dispatchEvent(new Event(type));
 
   // LRU Bitmap Cache & Render Lifecycle
   const pageRenderer = window.N1PdfShared.createPageRenderer({ resolveSource: (id, _doc, pdfSnapshot) => {
@@ -124,7 +127,6 @@
   const explorerFooterHint = document.getElementById('explorer-footer-hint');
   const btnRestoreAll = document.getElementById('btn-restore-all');
   const btnResetSettings = document.getElementById('btn-reset-settings');
-  const previewColsSeg = document.getElementById('preview-cols-seg');
 
   const nPresetGroup = document.getElementById('n-preset-group');
   const paperSizeSelect = document.getElementById('paper-size');
@@ -157,18 +159,14 @@
   const btnExportTop = document.getElementById('btn-export-top');
   const btnExport = document.getElementById('btn-export');
   const btnExportDrawer = document.getElementById('btn-export-drawer');
+  const btnBackup = document.getElementById('n1-backup');
+  const btnBackupOpen = document.getElementById('n1-backup-open');
   const btnPrint = document.getElementById('btn-print');
   const btnPrintDrawer = document.getElementById('btn-print-drawer');
   const sheetSummaryBadge = document.getElementById('sheet-summary-badge');
 
-  const btnZoomIn = document.getElementById('btn-preview-zoom-in');
-  const btnZoomOut = document.getElementById('btn-preview-zoom-out');
-  const previewZoomLevel = document.getElementById('preview-zoom-level');
   const previewScrollArea = document.getElementById('preview-scroll-area');
   const previewContainer = document.getElementById('preview-container');
-
-  const slotToolbarTemplate = document.getElementById('slot-toolbar-template');
-  const emptySlotToolbarTemplate = document.getElementById('empty-slot-toolbar-template');
 
   const loadingOverlay = document.getElementById('loading-overlay');
   const loadingTextEl = document.getElementById('loading-text');
@@ -183,13 +181,6 @@
   const setLoadingStage = (...args) => loadingController.setStage(...args);
   const updateLoadingProgress = (...args) => loadingController.update(...args);
   const hideLoading = () => loadingController.hide();
-
-  const loadingMessages = [
-    'PDFページを解析しています...',
-    'プレビュー用ビットマップをキャッシュ中...',
-    'レイアウトを最適化しています...',
-    'もう少々お待ちください...'
-  ];
 
   const { notify, formatBytes, clamp } = window.N1PdfShared;
 
@@ -281,35 +272,33 @@
   }
 
   // Settings Persistence
+  const layoutSettings = () => ({
+    paperSize, orientation, gridCols, gridRows, layoutDirection, globalScale,
+    marginMm, globalPaddingMm, cellGapMm, dividerMode, printPageNumbers
+  });
+
   function saveSettings() {
     try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({
-        paperSize,
-        orientation,
-        gridCols,
-        gridRows,
-        layoutDirection,
-        globalScale,
-        marginMm,
-        globalPaddingMm,
-        cellGapMm,
-        dividerMode,
-        printPageNumbers,
-        previewCols
-      }));
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ ...layoutSettings(), previewCols }));
     } catch (_) {
       // ignore storage errors
     }
     updateResetButtonState();
+    remember();
   }
 
   function restoreSettings() {
     try {
       const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-      if (!raw) return;
-      const s = JSON.parse(raw);
+      if (raw) applySettings(JSON.parse(raw));
+    } catch (_) {
+      // ignore parse errors
+    }
+  }
+
+  function applySettings(s) {
       if (!s || typeof s !== 'object') return;
-      if (s.paperSize && PAPER_SIZES[s.paperSize]) paperSize = s.paperSize;
+      if (Object.hasOwn(PAPER_SIZES, s.paperSize)) paperSize = s.paperSize;
       if (s.orientation === 'Portrait' || s.orientation === 'Landscape') orientation = s.orientation;
       if (Number.isFinite(s.gridCols)) gridCols = clamp(parseInt(s.gridCols, 10), 1, 6);
       if (Number.isFinite(s.gridRows)) gridRows = clamp(parseInt(s.gridRows, 10), 1, 6);
@@ -321,10 +310,70 @@
       if (typeof s.dividerMode === 'string') dividerMode = s.dividerMode;
       printPageNumbers = s.printPageNumbers === true;
       if (s.previewCols === 1 || s.previewCols === 2) previewCols = s.previewCols;
-    } catch (_) {
-      // ignore parse errors
-    }
   }
+
+  /* ---------- 元に戻す・やり直す ---------- */
+  const HISTORY_MAX = 80;
+  const past = [];
+  const future = [];
+  let present = null;
+  let touchedAt = 0;
+  let touchedKey = '';
+
+  const takeState = () => ({ items: JSON.stringify(Model.snapshotWorkspace(documents, '')), settings: JSON.stringify({ ...layoutSettings(), pageRange: pageRangeStr }) });
+  const sameState = (a, b) => a.items === b.items && a.settings === b.settings;
+  /** 並びや設定が変わったら、変わる前を控える。数値を続けて変えている間は 1 つにまとめる */
+  function remember() {
+    const now = takeState();
+    if (!present) { present = now; return; }
+    if (sameState(now, present)) return;
+    const t = performance.now();
+    // どの項目が変わったか。同じ数値を続けて変えている間だけ、1 つにまとめる
+    const a = JSON.parse(present.settings), b = JSON.parse(now.settings);
+    const key = now.items === present.items ? Object.keys(b).filter((k) => a[k] !== b[k]).join() : '';
+    const typing = key && key === touchedKey && past.length && !future.length && t - touchedAt < 700;
+    touchedAt = t;
+    touchedKey = key;
+    if (!typing) past.push(present);
+    const dropped = future.length > 0 || past.length > HISTORY_MAX;
+    if (past.length > HISTORY_MAX) past.shift();
+    future.length = 0;
+    if (dropped) setTimeout(pruneUnusedSources);
+    present = now;
+    emit('history');
+  }
+  function resetHistory() {
+    past.length = 0;
+    future.length = 0;
+    present = takeState();
+    emit('history');
+  }
+  function travel(from, to) {
+    if (!from.length || isExporting || !loadingOverlay.classList.contains('hidden')) return;
+    remember();
+    if (!from.length) return;      // 直前の変更を控えたことで、やり直しが消えた
+    to.push(present);
+    present = from.pop();
+    touchedKey = '';
+    const live = new Map(documents.map((doc) => [doc.id, doc]));
+    documents = Model.restoreWorkspace(JSON.parse(present.items), sourcePool).map((doc) => {
+      const now = live.get(doc.id);
+      return now ? Object.assign(now, { items: doc.items, name: doc.name }) : doc;
+    });
+    const saved = JSON.parse(present.settings);
+    applySettings(saved);
+    pageRangeStr = saved.pageRange;
+    pageRangeInput.removeAttribute('aria-invalid');
+    pageRangeError.hidden = true;
+    syncAllControlsFromState();
+    updatePreviewScale();
+    pruneSelectedUids();
+    workspaceChanged();
+    emit('selection');
+    emit('history');
+  }
+  const undo = () => travel(past, future);
+  const redo = () => travel(future, past);
 
   function syncAllControlsFromState() {
     paperSizeSelect.value = paperSize;
@@ -342,21 +391,7 @@
     pageRangeInput.value = pageRangeStr;
     dividerSelect.value = dividerMode;
     printPageNumbersInput.checked = printPageNumbers;
-    syncPreviewColsUI();
     updateResetButtonState();
-  }
-
-  function syncPreviewColsUI() {
-    const anchor = capturePreviewScrollAnchor();
-    if (previewContainer) {
-      previewContainer.classList.toggle('is-2col', previewCols === 2);
-    }
-    if (previewColsSeg) {
-      previewColsSeg.querySelectorAll('[data-preview-cols]').forEach((btn) => {
-        btn.classList.toggle('active', parseInt(btn.dataset.previewCols, 10) === previewCols);
-      });
-    }
-    restorePreviewScrollAnchor(anchor);
   }
 
   function syncPresetPills() {
@@ -380,10 +415,14 @@
   function clearPageCache() {
     disconnectLazyObserver();
     pageRenderer.clear();
+    viewer.clear();
   }
 
   function clearDocPageCache(docId) {
     pageRenderer.clearDocument(docId);
+    viewer.forget(docId);
+    window.N1App?.onForget?.(docId);
+    emit('source');
   }
 
   const getCacheKey = (docId, pageIndex, scaleKey = PREVIEW_CACHE_TAG) => pageRenderer.key(docId, pageIndex, scaleKey);
@@ -397,6 +436,10 @@
 
   async function pruneUnusedSources() {
     const referenced = new Set();
+    // 元に戻す・やり直すで使う PDF は、一覧から外れていても残す
+    for (const state of [...past, ...future, ...(present ? [present] : [])]) {
+      for (const [, id] of state.items.matchAll(/"sourceId":"([^"]+)"/g)) referenced.add(id);
+    }
     for (const doc of documents) {
       referenced.add(doc.id);
       for (const item of doc.items) {
@@ -433,10 +476,18 @@
   }
 
   // IndexedDB Multi-PDF Cache Helpers (files separated from lightweight workspace state)
-  async function persistDocumentsToCache({ clear = false, restored = false, forceFiles = false } = {}) {
+  let saving = Promise.resolve();
+  function persistDocumentsToCache(options = {}) {
     clearTimeout(cacheSaveTimer);
     cacheSaveTimer = null;
     const myRevision = ++cacheRevision;
+    // 前の書き込みが終わってから次を書く。並びと元 PDF の組が食い違わないようにする
+    // 1 回の書き込みが返らなくても、後の保存を止めない
+    saving = saving.then(() => (options.clear || options.forceFiles || myRevision === cacheRevision
+      ? Promise.race([writeCache(options, myRevision), new Promise((done) => setTimeout(done, 30000))]) : null));
+    return saving;
+  }
+  async function writeCache({ clear = false, restored = false, forceFiles = false }, myRevision) {
     const cache = window.KonLabT3?.Cache;
     let status;
     try {
@@ -444,6 +495,7 @@
         status = '利用不可';
       } else if (clear || (cache.isEnabled() && !documents.length)) {
         filesCacheDirty = false;
+        savedSourceKey = '';
         const savedAt = workspaceJournal.write(Model.snapshotWorkspace([], ''));
         const deleted = await Promise.all([
           cache.del(LAST_FILES_CACHE_KEY),
@@ -467,17 +519,21 @@
         const totalBytes = sources.reduce((sum, src) => sum + src.buffer.byteLength, 0);
         if (totalBytes > MAX_PDF_CACHE_BYTES) {
           filesCacheDirty = false;
+          savedSourceKey = '';
           await Promise.all([
             cache.del(LAST_FILES_CACHE_KEY),
             cache.del(WORKSPACE_STATE_CACHE_KEY),
             cache.del(LEGACY_LAST_FILE_CACHE_KEY)
           ]);
-          status = `25 MB超のため未保存 (${formatBytes(totalBytes)})`;
+          status = `60 MB超のため未保存 (${formatBytes(totalBytes)})`;
         } else {
           const savedAt = workspaceJournal.write(workspaceState);
-          const shouldWriteFiles = forceFiles || filesCacheDirty;
+          const sourceKey = sources.map(({ id }) => id).sort().join('|');
+          // ほかのツールの保管で押し出されていないかも確かめる
+          const shouldWriteFiles = forceFiles || filesCacheDirty || sourceKey !== savedSourceKey || !(await cache.has(LAST_FILES_CACHE_KEY));
           let ok = false;
           if (shouldWriteFiles) {
+            savedSourceKey = '';
             const payload = {
               files: sources.map(({ id, name, buffer }) => ({ id, name, buffer, size: buffer.byteLength })),
               workspaceState,
@@ -490,6 +546,7 @@
             ok = Boolean(filesOk);
             if (ok) {
               filesCacheDirty = false;
+              savedSourceKey = sourceKey;
               if (stateOk) workspaceJournal.clear(savedAt);
               await cache.del(LEGACY_LAST_FILE_CACHE_KEY);
             }
@@ -515,7 +572,10 @@
       workspaceJournal.write(Model.snapshotWorkspace(documents, pageRangeStr));
     }
     clearTimeout(cacheSaveTimer);
-    cacheSaveTimer = setTimeout(persistDocumentsToCache, 250);
+    // 元 PDF の組が変わったときは、待たずに書く
+    const sources = [...new Set(documents.flatMap((doc) => [doc.id, ...doc.items.map((it) => it.sourceDocId || doc.id)]))].sort().join('|');
+    cacheSaveTimer = setTimeout(persistDocumentsToCache, sources === lastSources ? 250 : 0);
+    lastSources = sources;
     updateActionButtonsState(computeAllDocuments());
     scheduleRender(debounceMs);
   }
@@ -556,6 +616,8 @@
     `;
     const btn = document.getElementById('empty-select-btn');
     if (btn) btn.addEventListener('click', () => fileInput.click());
+    viewer.sync();
+    emit('render');
   }
 
   async function clearAllDocuments({ silent = false } = {}) {
@@ -564,6 +626,7 @@
     const oldSources = Array.from(sourcePool.values());
     documents = [];
     sourcePool.clear();
+    savedSourceKey = '';
     selectedKey = '';
     selectedItemUids.clear();
     selectionAnchorUid = null;
@@ -580,6 +643,7 @@
     updateSelectionBarUI();
     updateResetButtonState();
 
+    resetHistory();
     const cleared = persistDocumentsToCache({ clear: true });
     renderEmptyCanvas();
     updateActionButtonsState(new Map());
@@ -593,19 +657,18 @@
     const idx = documents.findIndex((doc) => doc.id === docId);
     if (idx === -1) return;
     const [removed] = documents.splice(idx, 1);
-    filesCacheDirty = true;
-    pruneUnusedSources();
     pruneSelectedUids();
     if (selectedKey.startsWith(`doc:${docId}`) || selectedKey.startsWith(`sheet:${docId}:`)) {
       selectedKey = '';
     }
     updateSelectionBarUI();
     workspaceChanged();
-    notify(`${removed.name} を削除しました`, 'info');
+    notify(`${removed.name} を一覧から外しました（Ctrl+Z で戻せます）`, 'info');
+    pruneUnusedSources();
   }
 
   // Loading PDF Buffers (Multi-PDF Append)
-  async function loadPdfEntries(entries, { fromCache = false, workspaceState, recovering = false } = {}) {
+  async function loadPdfEntries(entries, { fromCache = false, workspaceState, recovering = false, settings } = {}) {
     if (!entries.length) return;
     if (!window.pdfjsLib) {
       notify('PDF.js ライブラリの読み込みに失敗しました。再読み込みしてください。', 'error');
@@ -645,10 +708,17 @@
 
       if (!loaded.size) return;
       const restoredDocs = Model.restoreWorkspace(workspaceState, loaded);
+      const first = documents.length === 0;
       loaded.forEach((doc, id) => sourcePool.set(id, doc));
       documents.push(...restoredDocs);
       committed = true;
+      if (settings) {
+        applySettings(settings);
+        pageRangeStr = typeof workspaceState?.pageRange === 'string' ? workspaceState.pageRange : '';
+        syncAllControlsFromState();
+      }
       if (fromCache) {
+        savedSourceKey = [...loaded.keys()].sort().join('|');
         pageRangeStr = typeof workspaceState?.pageRange === 'string' ? workspaceState.pageRange : '';
         pageRangeInput.value = pageRangeStr;
         const totalBytes = Array.from(loaded.values()).reduce((sum, doc) => sum + doc.size, 0);
@@ -663,6 +733,8 @@
         persistDocumentsToCache({ forceFiles: true });
       }
 
+      if (first && !past.length && !future.length) resetHistory();
+      saveSettings();
       updateActionButtonsState(computeAllDocuments());
       await renderLayout();
       if (myLoadToken !== loadToken) return;
@@ -686,6 +758,12 @@
 
   async function handleFiles(fileList) {
     if (!fileList || fileList.length === 0) return;
+    const backup = Array.from(fileList).find((f) => f && /\.json$/i.test(f.name));
+    if (backup) {
+      const opened = await openBackup(backup);
+      if (opened && fileList.length > 1) notify('バックアップだけを読み込みました。PDF は続けて開いてください', 'warn');
+      return;
+    }
     const validFiles = Array.from(fileList).filter(
       (f) => f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name))
     );
@@ -695,6 +773,61 @@
     }
 
     await loadPdfEntries(validFiles.map((file) => ({ file, name: file.name })));
+  }
+
+  /* ---------- 作業のバックアップ（PDF・並び・設定を 1 つの JSON に） ---------- */
+  const BACKUP_KIND = 'web-tools/n-in-1-pdf';
+  const toBase64 = (buffer) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(',') + 1));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(new Blob([buffer]));
+  });
+  async function saveBackup() {
+    if (!documents.length) return;
+    try {
+      const workspace = Model.snapshotWorkspace(documents, pageRangeStr);
+      const ids = new Set(workspace.documents.flatMap((doc) => [doc.sourceId, ...doc.items.filter((it) => !it.blank).map((it) => it.sourceId)]));
+      const parts = [JSON.stringify({ kind: BACKUP_KIND, version: 1, savedAt: new Date().toISOString(), settings: layoutSettings(), workspace }).slice(0, -1), ',"files":['];
+      let first = true;
+      for (const id of ids) {
+        const source = getSourceDoc(id);
+        if (!source) continue;
+        parts.push(`${first ? '' : ','}${JSON.stringify({ id, name: source.name }).slice(0, -1)},"data":"`, await toBase64(source.buffer), '"}');
+        first = false;
+      }
+      parts.push(']}');
+      const a = document.createElement('a');
+      a.href = downloadUrls.create(new Blob(parts, { type: 'application/json' }));
+      a.download = `${documents[0].name.replace(/\.pdf$/i, '')}${documents.length > 1 ? `_ほか${documents.length - 1}件` : ''}_作業.json`;
+      a.click();
+      notify('作業をバックアップしました。中に PDF そのものが入っています', 'success');
+    } catch (err) {
+      console.error(err);
+      notify('バックアップを作れませんでした。PDF が大きすぎる可能性があります', 'error');
+    }
+  }
+  async function openBackup(file) {
+    let data = null;
+    try { data = JSON.parse(await file.text()); } catch (_) { /* 下で知らせる */ }
+    if (data?.kind !== BACKUP_KIND || !Array.isArray(data.files) || !data.files.length || !Array.isArray(data.workspace?.documents) || !data.workspace.documents.length) {
+      notify('N-in-1 PDF のバックアップではありません', 'error');
+      return;
+    }
+    try {
+      // いまの一覧へ足すときに番号がぶつからないよう、すべて付け直す
+      const ids = new Map(data.files.map((f) => [f.id, Model.nextUid('doc')]));
+      const entries = data.files.map((f) => ({ id: ids.get(f.id), name: String(f.name || 'document.pdf'), buffer: Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0)).buffer }));
+      const workspace = {
+        pageRange: data.workspace.pageRange,
+        documents: data.workspace.documents.map((doc) => ({ ...doc, name: String(doc.name || 'document.pdf'), sourceId: ids.get(doc.sourceId), items: (doc.items || []).map((it) => ({ ...it, uid: undefined, sourceId: ids.get(it.sourceId) })) }))
+      };
+      await loadPdfEntries(entries, { workspaceState: workspace, settings: documents.length ? null : data.settings });
+      return true;
+    } catch (err) {
+      console.error(err);
+      notify('バックアップを読み込めませんでした', 'error');
+    }
   }
 
   function computeAllDocuments() {
@@ -709,7 +842,7 @@
   function scrollToPreviewTarget(selector) {
     const el = previewContainer.querySelector(selector);
     if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    viewer.reveal(el);
     const flashClass = el.classList.contains('slot') ? 'slot-flash' : 'sheet-flash';
     el.classList.add(flashClass);
     setTimeout(() => el.classList.remove(flashClass), 900);
@@ -768,11 +901,12 @@
     selectionAnchorUid = nextAnchor ?? null;
     if (selectedItemUids.size === 1) {
       selectedKey = `item:${Array.from(selectedItemUids)[0]}`;
-    } else if (selectedItemUids.size >= 2) {
+    } else if (selectedItemUids.size >= 2 || selectedKey.startsWith('item:')) {
       selectedKey = '';
     }
     ExplorerUI.syncSelectionClasses(explorerTreeEl, selectedKey, selectedItemUids, selectionAnchorUid);
     updateSelectionBarUI();
+    emit('selection');
   }
 
   function executeBatchAction(action, uids) {
@@ -816,10 +950,29 @@
         const count = Model.removeRemovableItems(documents, targetUids);
         if (count > 0) {
           pruneSelectedUids();
-          pruneUnusedSources();
           changed = true;
           notify(`${count}件の空白・複製を削除しました`, 'info');
         }
+        break;
+      }
+      case 'delete': {
+        // 空白と複製は取り除き、元のページは戻せるように除外する
+        const removed = Model.removeRemovableItems(documents, targetUids);
+        const hidden = Model.setItemsHidden(documents, targetUids, true);
+        changed = removed + hidden > 0;
+        if (hidden) notify(`${hidden}件を除外しました`, 'info');
+        else if (removed) notify(`${removed}件の空白・複製を削除しました`, 'info');
+        pruneSelectedUids();
+        break;
+      }
+      case 'prev':
+      case 'next':
+        changed = Model.nudgeItems(documents, targetUids, action === 'prev' ? -1 : 1, new Set([...computeAllDocuments().values()].flatMap((info) => info.sheets.flatMap((sheet) => sheet.visibleItems.map((entry) => entry.item.uid)))));
+        break;
+      case 'blank': {
+        const doc = documents.find((d) => d.items.some((it) => targetUids.has(it.uid)));
+        const first = doc && doc.items.find((it) => targetUids.has(it.uid));
+        changed = Boolean(first && Model.insertBlankBefore(doc, first.uid));
         break;
       }
       default:
@@ -919,6 +1072,7 @@
     });
     if (btnClearAll) btnClearAll.disabled = !hasDocs || isExporting;
     if (btnClearDrawer) btnClearDrawer.disabled = !hasDocs || isExporting;
+    btnBackup.disabled = !hasDocs || isExporting;
     btnOpenFileLabel.textContent = hasDocs ? 'PDFを追加' : 'PDFを開く';
     btnOpenFile.setAttribute('aria-label', btnOpenFileLabel.textContent);
   }
@@ -1031,15 +1185,6 @@
     previewScrollArea.scrollLeft = anchor.scrollLeft;
   }
 
-  // Preview UI Zoom & Scale
-  function updateUIZoom() {
-    const anchor = capturePreviewScrollAnchor();
-    previewContainer.style.setProperty('--ui-zoom', String(uiZoom));
-    previewContainer.classList.toggle('is-zoomed-in', uiZoom > 1.001);
-    previewZoomLevel.textContent = `${Math.round(uiZoom * 100)}%`;
-    restorePreviewScrollAnchor(anchor);
-  }
-
   function updatePreviewScale() {
     previewContainer.style.setProperty('--page-scale', String(globalScale));
   }
@@ -1105,7 +1250,7 @@
   function applyPreset(name) {
     const preset = readPresets()[name];
     if (!preset) return;
-    paperSize = (preset.paperSize && PAPER_SIZES[preset.paperSize]) ? preset.paperSize : 'A4';
+    paperSize = Object.hasOwn(PAPER_SIZES, preset.paperSize) ? preset.paperSize : 'A4';
     orientation = preset.orientation === 'Landscape' ? 'Landscape' : 'Portrait';
     if (Number.isFinite(preset.gridCols) && Number.isFinite(preset.gridRows)) {
       gridCols = clamp(parseInt(preset.gridCols, 10), 1, 6);
@@ -1209,7 +1354,6 @@
       if (myToken !== renderToken || !entry || !entry.url) return;
       ExplorerUI.applyPagePreview(Model, img, entry);
       if (img.parentElement) img.parentElement.classList.remove('is-loading');
-      if (pageLazyObserver) pageLazyObserver.unobserve(img);
     } catch (err) {
       img.dataset.loaded = '0';
       console.error(`Lazy doc ${doc.name} page ${pageIndex + 1} render error:`, err);
@@ -1271,7 +1415,6 @@
     const paper = PAPER_SIZES[paperSize] || PAPER_SIZES.A4;
     const physicalW = orientation === 'Portrait' ? Math.min(paper.wMm, paper.hMm) : Math.max(paper.wMm, paper.hMm);
     const physicalH = orientation === 'Portrait' ? Math.max(paper.wMm, paper.hMm) : Math.min(paper.wMm, paper.hMm);
-    previewContainer.style.setProperty('--sheet-aspect', `${physicalW} / ${physicalH}`);
 
     const mmToSheetWidth = 100 / physicalW;
     const pointsToMm = physicalW / (orientation === 'Portrait' ? Math.min(paper.wPt, paper.hPt) : Math.max(paper.wPt, paper.hPt));
@@ -1473,9 +1616,6 @@
             }
           }
 
-          const overlayEl = document.createElement('div');
-          overlayEl.className = 'slot-overlay';
-
           if (slotItem) {
             if (slotItem.type === 'page') {
               const srcId = slotItem.sourceDocId || doc.id;
@@ -1488,12 +1628,12 @@
               img.dataset.rotation = String(slotItem.rotation || 0);
               img.dataset.slotW = String(cellW);
               img.dataset.slotH = String(cellH);
+              img.dataset.docId = srcId;
+              img.dataset.pageIndex = String(slotItem.pageIndex);
               if (cached && cached.url) {
                 ExplorerUI.applyPagePreview(Model, img, cached);
                 img.dataset.loaded = '1';
               } else {
-                img.dataset.docId = srcId;
-                img.dataset.pageIndex = String(slotItem.pageIndex);
                 slotEl.classList.add('is-loading');
                 lazyImages.push(img);
               }
@@ -1521,17 +1661,13 @@
                 srcBadge.title = `元PDF: ${srcName} (P.${slotItem.pageIndex + 1})`;
                 slotEl.appendChild(srcBadge);
               }
-
-              overlayEl.appendChild(slotToolbarTemplate.content.cloneNode(true));
             } else if (slotItem.type === 'blank') {
               slotEl.classList.add('is-skipped');
-              overlayEl.appendChild(emptySlotToolbarTemplate.content.cloneNode(true));
             }
           } else {
             slotEl.classList.add('is-skipped');
           }
 
-          slotEl.appendChild(overlayEl);
           sheetEl.appendChild(slotEl);
         }
 
@@ -1558,30 +1694,30 @@
       toRemove.remove();
     }
 
-    if (scrollAnchor) {
-      restorePreviewScrollAnchor(scrollAnchor);
-    }
+    viewer.sync({ w: physicalW, h: physicalH });
+    if (scrollAnchor) restorePreviewScrollAnchor(scrollAnchor);
 
     refreshExplorer(computedByDocId);
     updateSummaryUI(computedByDocId);
+    emit('render');
 
     if (lazyImages.length > 0) {
       if (typeof IntersectionObserver === 'function') {
+        const waiting = new Map();
+        lazyImages.forEach((img) => {
+          const wrapper = img.closest('.sheet-wrapper');
+          if (waiting.has(wrapper)) waiting.get(wrapper).push(img);
+          else waiting.set(wrapper, [img]);
+        });
         pageLazyObserver = new IntersectionObserver((entries) => {
           if (myToken !== renderToken) return;
           for (const entry of entries) {
-            if (entry.isIntersecting) {
-              hydrateLazyImage(entry.target, myToken);
-            } else {
-              lazyRendererQueue.remove((job) => job.img === entry.target);
-            }
+            const images = waiting.get(entry.target) || [];
+            if (entry.isIntersecting) images.forEach((img) => hydrateLazyImage(img, myToken));
+            else lazyRendererQueue.remove((job) => images.includes(job.img));
           }
-        }, {
-          root: previewScrollArea || null,
-          rootMargin: '800px 0px',
-          threshold: 0.01
-        });
-        lazyImages.forEach((img) => pageLazyObserver.observe(img));
+        }, { root: previewScrollArea || null, rootMargin: '800px 0px' });
+        waiting.forEach((_, wrapper) => pageLazyObserver.observe(wrapper));
       } else {
         lazyImages.forEach((img) => hydrateLazyImage(img, myToken));
       }
@@ -1969,6 +2105,33 @@
     }
   }
 
+  const viewer = window.N1Viewer.create({
+    view: previewScrollArea,
+    container: previewContainer,
+    active: () => documents.length > 0 && previewContainer.querySelector('.sheet-wrapper, .n1-doc-divider, .n1-empty-sheet') !== null,
+    cols: () => previewCols,
+    setCols: (n) => { previewCols = n; saveSettings(); },
+    sourceOf: getSourceDoc,
+    baseOf: (doc, index) => getCachedPageBitmap(doc, index),
+    keepDock: () => past.length > 0 || future.length > 0,
+    menu: (x, y, target) => window.N1App.onMenu?.(x, y, target),
+    onScroll: () => emit('scroll')
+  });
+
+  window.N1App = {
+    bus, viewer, undo, redo, handleFiles, saveBackup, getSourceDoc,
+    get documents() { return documents; },
+    get selected() { return selectedItemUids; },
+    get anchor() { return selectionAnchorUid; },
+    get grid() { return { cols: gridCols, rows: gridRows, flow: layoutDirection, previewCols }; },
+    get canUndo() { return past.length > 0; },
+    get canRedo() { return future.length > 0; },
+    select: handleSelectionChange,
+    act: executeBatchAction,
+    move(uids, docId, uid, position) { if (Model.moveItems(documents, uids, docId, uid, position)) workspaceChanged(); },
+    openFiles: () => fileInput.click()
+  };
+
   function init() {
     if (typeof window.pdfjsLib !== 'undefined') {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN_BASE}/pdf.worker.min.js`;
@@ -2035,22 +2198,6 @@
         refreshExplorer(computed);
       });
     }
-
-    if (previewColsSeg) {
-      previewColsSeg.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-preview-cols]');
-        if (!btn) return;
-        const nextCols = parseInt(btn.dataset.previewCols, 10) === 2 ? 2 : 1;
-        if (nextCols !== previewCols) {
-          previewCols = nextCols;
-          saveSettings();
-          syncPreviewColsUI();
-        }
-      });
-    }
-    btnZoomIn.addEventListener('click', () => { uiZoom = clamp(Number((uiZoom + 0.1).toFixed(2)), 0.3, 3.0); updateUIZoom(); });
-    btnZoomOut.addEventListener('click', () => { uiZoom = clamp(Number((uiZoom - 0.1).toFixed(2)), 0.3, 3.0); updateUIZoom(); });
-    previewZoomLevel.addEventListener('click', () => { uiZoom = 1.0; updateUIZoom(); });
 
     nPresetGroup.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-n-preset]');
@@ -2168,34 +2315,6 @@
       btnSelClear.addEventListener('click', () => handleSelectionChange(new Set(), null));
     }
 
-    // Delegated click handler for preview slot toolbar actions
-    previewContainer.addEventListener('click', (e) => {
-      const btn = e.target.closest('.tool-btn');
-      if (!btn) return;
-      const slotEl = btn.closest('.slot');
-      if (!slotEl) return;
-      const docId = slotEl.dataset.docId;
-      const uid = slotEl.dataset.itemUid;
-      if (!docId || !uid) return;
-      const doc = documents.find((d) => d.id === docId);
-      if (!doc) return;
-      if (btn.classList.contains('btn-duplicate')) {
-        Model.duplicateItem(doc, uid);
-        workspaceChanged();
-      } else if (btn.classList.contains('btn-skip')) {
-        Model.toggleHideItem(doc, uid);
-        workspaceChanged();
-      } else if (btn.classList.contains('btn-blank')) {
-        Model.insertBlankBefore(doc, uid);
-        workspaceChanged();
-      } else if (btn.classList.contains('btn-remove-blank')) {
-        Model.removeItem(doc, uid);
-        pruneSelectedUids();
-        pruneUnusedSources();
-        workspaceChanged();
-      }
-    });
-
     btnRestoreAll.addEventListener('click', () => {
       const restored = Model.restoreAllHidden(documents);
       if (restored > 0) {
@@ -2217,6 +2336,8 @@
 
     [btnExportTop, btnExport, btnExportDrawer].forEach((btn) => { if (btn) btn.addEventListener('click', generateNIn1Pdf); });
     [btnPrint, btnPrintDrawer].forEach((btn) => { if (btn) btn.addEventListener('click', generatePrintPdf); });
+    btnBackup.addEventListener('click', saveBackup);
+    btnBackupOpen.addEventListener('click', () => fileInput.click());
 
     document.addEventListener('konlab:cachetoggle', (e) => {
       const enabled = e && e.detail ? e.detail.enabled : true;
@@ -2234,6 +2355,7 @@
       clearTimeout(cacheSaveTimer);
       cacheSaveTimer = null;
       cacheRevision++;
+      savedSourceKey = '';
       workspaceJournal.clear();
       cacheStatusText = 'クリア済';
       if (summaryCache) summaryCache.textContent = 'クリア済';
@@ -2266,7 +2388,8 @@
         dividerMode,
         printPageNumbers,
         pageRangeStr,
-        uiZoom,
+        sheetWidth: viewer.width,
+        history: [past.length, future.length],
         selectedItemUids: Array.from(selectedItemUids),
         cacheStatusText
       }),

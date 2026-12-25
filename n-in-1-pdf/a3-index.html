@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="no-referrer">
-  <script src="../shared/t3-boot.js?v=3.3.1"></script>
+  <script src="../shared/t3-boot.js?v=3.4.0"></script>
   <title>A3拡大・見開きPDF — Web Tools</title>
   <link rel="icon" type="image/png" sizes="96x96" href="../shared/icons/icon-a3-96.png">
   <link rel="icon" type="image/svg+xml" sizes="any" href="../shared/icons/favicon-a3.svg">
@@ -20,21 +20,21 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta property="og:url" content="https://naoshi-git.github.io/web-tools/n-in-1-pdf/a3-index.html" />
   <meta property="og:type" content="website" />
-  <link rel="preload" as="fetch" href="../shared/apps.json?v=3.3.1" crossorigin>
+  <link rel="preload" as="fetch" href="../shared/apps.json?v=3.4.0" crossorigin>
 
   <!-- Fonts & Shared T3 UI -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="../shared/t3-ui.css?v=3.3.1">
-  <link rel="stylesheet" href="styles.css?v=3.3.1">
+  <link rel="stylesheet" href="../shared/t3-ui.css?v=3.4.0">
+  <link rel="stylesheet" href="styles.css?v=3.4.0">
 
   <!-- pdf.js & pdf-lib (deferred) -->
   <script defer crossorigin="anonymous" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script defer crossorigin="anonymous" integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI" src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
-<body data-app-name="A3拡大・見開きPDF" data-app-version="3.3.1">
+<body data-app-name="A3拡大・見開きPDF" data-app-version="3.4.0">
   <!-- Loading Overlay -->
   <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
     <div class="loading-card">
@@ -76,17 +76,6 @@
         </div>
 
         <div class="t3-topbar-right">
-          <div class="t3-seg n1-preview-cols-seg n1-hide-mobile" id="preview-cols-seg" role="group" aria-label="プレビュー列数">
-            <button type="button" class="t3-seg-btn active" data-preview-cols="1" title="1列表示（縦スクロール）">1列</button>
-            <button type="button" class="t3-seg-btn" data-preview-cols="2" title="2列横並び表示（見開き確認）">2列</button>
-          </div>
-
-          <div class="t3-zoom-bar n1-hide-mobile" aria-label="プレビュー倍率">
-            <button type="button" id="btn-preview-zoom-out" title="縮小" aria-label="プレビュー縮小">−</button>
-            <button type="button" id="preview-zoom-level" class="n1-zoom-reset" title="クリックで100%にリセット">100%</button>
-            <button type="button" id="btn-preview-zoom-in" title="拡大" aria-label="プレビュー拡大">+</button>
-          </div>
-
           <button type="button" id="btn-open-file" class="t3-btn t3-btn-sm" aria-label="PDFを開く">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
             <span id="btn-open-file-label">PDFを開く</span>
@@ -117,7 +106,8 @@
 
       <!-- Workspace Row: Preview Stage + Docked Right Drawer -->
       <div class="t3-workspace-row">
-        <div class="t3-workspace-stage">
+        <div class="t3-workspace-stage n1-stage">
+          <div class="n1-canvas">
           <div id="preview-scroll-area" class="preview-scroll-area t3-dot-canvas">
             <div id="preview-container" class="preview-container">
               <div class="t3-empty-canvas">
@@ -131,6 +121,22 @@
                 </div>
               </div>
             </div>
+          </div>
+          <div class="t3-zoom-bar n1-zoom" id="n1-zoom" role="group" aria-label="表示の大きさ" hidden>
+            <button type="button" id="btn-preview-zoom-out" aria-label="縮小" title="縮小 (−)">−</button>
+            <button type="button" id="preview-zoom-level" class="t3-zoom-val" aria-label="実寸で表示する" title="実寸で表示する (Shift+0)">100%</button>
+            <button type="button" id="btn-preview-zoom-in" aria-label="拡大" title="拡大 (+)">+</button>
+            <button type="button" id="n1-fit-width" aria-pressed="false" aria-label="幅に合わせる" title="幅に合わせる"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v14M21 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3"/></svg></button>
+            <button type="button" id="n1-fit-page" aria-pressed="false" aria-label="シート全体を表示する" title="シート全体を表示する (Shift+1)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="1"/><path d="M12 7v10M9.5 9.5 12 7l2.5 2.5M9.5 14.5 12 17l2.5-2.5"/></svg></button>
+            <button type="button" data-wheel-toggle aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="11" height="18" rx="5.5"/><path d="M8.5 7v3"/><path d="M16.5 7.5h6M19.5 4.5v6M16.5 17.5h6"/></svg></button>
+            <button type="button" id="n1-cols" aria-pressed="false" aria-label="2 シートずつ並べる" title="2 シートずつ並べる"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="16" rx="1"/><rect x="13" y="4" width="8" height="16" rx="1"/></svg></button>
+          </div>
+          <div class="n1-dock" id="n1-dock" hidden>
+            <div class="n1-bar" role="toolbar" aria-label="道具">
+              <button type="button" class="n1-act" data-n1-tool="select" aria-pressed="true" aria-label="選ぶ" title="選ぶ (V)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 3 7.5 18 2.4-7.6 7.6-2.4Z"/></svg></button>
+              <button type="button" class="n1-act" data-n1-tool="hand" aria-pressed="false" aria-label="手のひら" title="手のひら (H、または Space を押しながらドラッグ)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.500V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.800 0-4.500-.860-5.990-2.340l-3.600-3.600a2 2 0 0 1 2.830-2.820L7 15"/></svg></button>
+            </div>
+          </div>
           </div>
         </div>
 
@@ -371,6 +377,15 @@
         </div>
       </div>
 
+      <div class="t3-pop-section">
+        <div class="t3-pop-section-label"><span>画面の操作</span></div>
+        <div class="t3-pop-row n1-wheel-row">
+          <label for="n1-wheel" class="t3-pop-row-label">ホイールの動き</label>
+          <div class="t3-pop-ctrl"><select id="n1-wheel" class="t3-select" style="width: 140px;" data-wheel-select><option value="scroll">上下に送る</option><option value="zoom">拡大縮小する</option></select></div>
+        </div>
+        <p class="n1-pop-note">中ボタンか右ボタンのドラッグ、または Space を押しながらのドラッグで紙面を送れます。Ctrl＋ホイールは、どちらの設定でも拡大縮小です。</p>
+      </div>
+
       <!-- Section 5: Output Actions & Guide Link -->
       <div class="t3-pop-section">
         <div class="n1-pop-actions-stack">
@@ -409,10 +424,12 @@
     </div>
   </template>
 
-  <script defer src="../shared/t3-ui.js?v=3.3.1"></script>
-  <script defer src="pdf-shared.js?v=3.3.1"></script>
-  <script defer src="explorer-model.js?v=3.3.1"></script>
-  <script defer src="explorer-ui.js?v=3.3.1"></script>
-  <script defer src="a3-script.js?v=3.3.1"></script>
+  <script defer src="../shared/t3-ui.js?v=3.4.0"></script>
+  <script defer src="../shared/viewport.js?v=3.4.0"></script>
+  <script defer src="pdf-shared.js?v=3.4.0"></script>
+  <script defer src="viewer.js?v=3.4.0"></script>
+  <script defer src="explorer-model.js?v=3.4.0"></script>
+  <script defer src="explorer-ui.js?v=3.4.0"></script>
+  <script defer src="a3-script.js?v=3.4.0"></script>
 </body>
 </html>

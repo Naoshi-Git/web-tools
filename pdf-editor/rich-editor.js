@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 文字の入力欄（紙面の下に浮かべ、打った結果を紙面に映す） v3.3.1 */
+/* PDF 注釈エディター 文字の入力欄（紙面の下に浮かべ、打った結果を紙面に映す） v3.4.0 */
 /* 編集欄の中身は「行 → 文字と書式」の配列（rows）で扱い、書式の操作は rows を直してから描き直す。 */
 (() => {
   'use strict';
@@ -7,7 +7,7 @@
   const { app, toast, clamp } = PE;
   const $ = (id) => document.getElementById(id);
   const dlg = $('pe-text-dialog'), form = $('pe-text-form'), area = $('pe-text-area');
-  const ui = { block: $('pe-rt-block'), font: $('pe-rt-font'), size: $('pe-text-size'), color: $('pe-rt-color'), hl: $('pe-rt-hl'), frame: $('pe-rt-frame'), frameWrap: $('pe-rt-frame-wrap'), swatch: $('pe-rt-swatch'), wrap: $('pe-text-wrap'), wrapRow: $('pe-text-wrap-row'), note: $('pe-text-note'), title: $('pe-text-title') };
+  const ui = { block: $('pe-rt-block'), font: $('pe-rt-font'), size: $('pe-text-size'), color: $('pe-rt-color'), hl: $('pe-rt-hl'), fl: $('pe-rt-fl'), frame: $('pe-rt-frame'), frameWrap: $('pe-rt-frame-wrap'), swatch: $('pe-rt-swatch'), wrap: $('pe-text-wrap'), wrapRow: $('pe-text-wrap-row'), note: $('pe-text-note'), title: $('pe-text-title') };
   const HL = ['#fef08a', '#bbf7d0', '#bfdbfe', '#fecaca', '#fed7aa', '#e9d5ff'];
   const ZW = '\u200b';
 
@@ -25,7 +25,8 @@
       fontFamily: (face ? `"${face}", ` : '') + fam, fontWeight: st.b ? '700' : '400', fontStyle: st.i && !(own && b.i && face) ? 'italic' : 'normal',
       fontSize: clamp(st.size * scale, 9, 60) + 'px', color: st.color === M.WHITE ? '#ffffff' : st.color,
       textDecoration: [st.u && 'underline', st.s && 'line-through'].filter(Boolean).join(' ') || 'none',
-      backgroundColor: st.hl || (st.color === M.WHITE ? '#71717a' : 'transparent')
+      borderRadius: st.fl ? '0.24em' : '', padding: st.fl ? '0.08em 0.2em' : '',
+      backgroundColor: st.fl || st.hl || (st.color === M.WHITE ? '#71717a' : 'transparent')
     };
     return css;
   }
@@ -221,7 +222,7 @@
         const size = { h1: 1.6, h2: 1.35, h3: 1.15 }[kind];
         r.forEach((c) => { c.st = { ...c.st, size: +(base.size * (size || 1)).toFixed(1), b: size ? true : base.b }; });
         const mark = { ul: '・', ol: `${++n}. `, todo: '□ ' }[kind] || '';
-        r.unshift(...[...mark].map((u) => ({ u, st: { ...st, size: base.size, b: base.b, u: undefined, s: undefined, hl: undefined } })));
+        r.unshift(...[...mark].map((u) => ({ u, st: { ...st, size: base.size, b: base.b, u: undefined, s: undefined, hl: undefined, fl: undefined, color: st.fl || st.color } })));
         if (!r.length) r.st = { ...st, size: +(base.size * (size || 1)).toFixed(1), b: size ? true : base.b };
       }
       const y = Math.min(sel[1][0], rows.length - 1);
@@ -275,6 +276,8 @@
     if (document.activeElement !== ui.size) ui.size.value = +(+st.size).toFixed(1);
     ui.color.style.setProperty('--c', st.color);
     ui.hl.style.setProperty('--c', st.hl || 'transparent');
+    ui.fl.style.setProperty('--c', st.fl || '');
+    ui.fl.setAttribute('aria-pressed', String(!!st.fl));
     const r = rows[sel[0][0]] || [], head = r.map((c) => c.u).join(''), k = st.size / base.size;
     ui.block.value = /^・/.test(head) ? 'ul' : /^[□☐]/.test(head) ? 'todo' : /^\d+[.．]/.test(head) ? 'ol' : st.b && k > 1.5 ? 'h1' : st.b && k > 1.25 ? 'h2' : st.b && k > 1.1 ? 'h3' : 'p';
   }
@@ -311,7 +314,8 @@
     const run = (fn) => { e.preventDefault(); fn(); };
     if (k === 'b' || k === 'i' || k === 'u') run(() => toggle(k));
     else if (e.shiftKey && (k === 'x' || k === 's')) run(() => toggle('s'));
-    else if (e.shiftKey && k === 'h') run(() => setStyle((_, cur) => ({ hl: cur.hl ? undefined : HL[0] })));
+    else if (e.shiftKey && k === 'h') run(() => setStyle((st, cur) => mark(st, 'hl', cur.hl ? '' : HL[0])));
+    else if (e.shiftKey && k === 'l') run(() => setStyle((st, cur) => mark(st, 'fl', cur.fl ? '' : cur.color === M.WHITE ? PE.COLORS[0] : cur.color)));
     else if (k === 'z') run(() => step(e.shiftKey ? 1 : -1));
     else if (k === 'y') run(() => step(1));
   });
@@ -322,31 +326,39 @@
   ui.block.addEventListener('change', () => setBlock(ui.block.value));
   ui.font.addEventListener('change', () => setStyle({ f: ui.font.value }));
   ui.size.addEventListener('change', () => { const v = clamp(parseFloat(ui.size.value) || base.size, 3, 200); setStyle({ size: v }); });
+  /** マーカー（hl）か塗り（fl）を敷く。塗りには白い文字を載せ、外すと塗りの色を文字に戻す */
+  function mark(st, kind, c) {
+    const ink = st.fl ? (T.luminance(st.color) > T.luminance(st.fl) ? st.fl : st.color) : st.color;
+    if (kind === 'hl') return { hl: c || undefined, fl: undefined, color: ink };
+    return c ? { fl: c, hl: undefined, color: T.luminance(c) > 0.75 ? '#18181b' : M.WHITE } : { fl: undefined, color: ink };
+  }
+  const SWATCH = { hl: ['マーカー', HL.concat('')], fl: ['塗り', PE.COLORS.concat('')], color: ['文字色', PE.COLORS.concat(M.WHITE)] };
   function openSwatch(kind) {
     if (!ui.swatch.hidden && ui.swatch.dataset.kind === kind) { ui.swatch.hidden = true; return; }
     ui.swatch.dataset.kind = kind;
-    const list = kind === 'hl' ? HL : PE.COLORS;
-    ui.swatch.replaceChildren(...list.concat(kind === 'hl' ? [''] : []).map((c) => {
+    const [label, list] = SWATCH[kind], use = (c) => setStyle((st) => (kind === 'color' ? { color: c } : mark(st, kind, c)));
+    ui.swatch.replaceChildren(...list.map((c) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'pe-swatch';
       b.style.background = c || 'transparent';
-      b.setAttribute('aria-label', c ? `${kind === 'hl' ? 'ハイライト' : '文字色'} ${c}` : 'ハイライトなし');
+      b.setAttribute('aria-label', c ? `${label} ${c}` : `${label}なし`);
       if (!c) b.textContent = '×';
-      b.addEventListener('click', () => { setStyle(kind === 'hl' ? { hl: c || undefined } : { color: c }); ui.swatch.hidden = true; });
+      b.addEventListener('click', () => { use(c); ui.swatch.hidden = true; });
       return b;
     }));
-    if (kind === 'color') {
+    if (kind !== 'hl') {
       const i = Object.assign(document.createElement('input'), { type: 'color', value: '#d32f2f', title: 'ほかの色' });
       i.className = 'pe-color-input';
       i.setAttribute('aria-label', 'ほかの色');
-      i.addEventListener('change', () => { setStyle({ color: i.value }); ui.swatch.hidden = true; });
+      i.addEventListener('change', () => { use(i.value); ui.swatch.hidden = true; });
       ui.swatch.appendChild(i);
     }
     ui.swatch.hidden = false;
   }
   ui.color.addEventListener('click', () => openSwatch('color'));
   ui.hl.addEventListener('click', () => openSwatch('hl'));
+  ui.fl.addEventListener('click', () => openSwatch('fl'));
 
   /* ---------- 開く・反映する ---------- */
   function open(next) {

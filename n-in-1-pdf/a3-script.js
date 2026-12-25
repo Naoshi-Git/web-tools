@@ -1,5 +1,5 @@
 /**
- * A3 Mix & Auto-Rotate Layout Generator v3.3.1
+ * A3 Mix & Auto-Rotate Layout Generator v3.4.0
  * - Obsidian-inspired 3-level Explorer Tree (PDF > Sheet > Page) via N1ExplorerModel & N1ExplorerUI (a3Mode: true)
  * - Per-page A3 full-sheet toggle (`isA3Full`) with automatic ghost-blank padding & auto-90° rotation
  * - Fixed originalSheetNo tracking, drag auto-collapse, cross-PDF page movement, and 1-col / 2-col preview
@@ -41,7 +41,6 @@
   let dividerEnabled = false;
   let pageRangeStr = '';
   let previewCols = 1;
-  let uiZoom = 1.0;
   let cacheStatusText = '待機中';
   let explorerSearchQuery = '';
   let selectedKey = '';
@@ -71,7 +70,6 @@
   const emptySelectBtn = document.getElementById('empty-select-btn');
 
   const a3OrientationSeg = document.getElementById('a3-orientation-seg');
-  const previewColsSeg = document.getElementById('preview-cols-seg');
   const globalPaddingInput = document.getElementById('global-margin-input');
   const cellGapInput = document.getElementById('cell-gap-input');
   const zoomScaleInput = document.getElementById('zoom-input');
@@ -111,9 +109,6 @@
   const btnClearDrawer = document.getElementById('btn-clear-drawer');
   const sheetSummaryBadge = document.getElementById('sheet-summary-badge');
 
-  const btnZoomIn = document.getElementById('btn-preview-zoom-in');
-  const btnZoomOut = document.getElementById('btn-preview-zoom-out');
-  const previewZoomLevel = document.getElementById('preview-zoom-level');
   const previewScrollArea = document.getElementById('preview-scroll-area');
   const previewContainer = document.getElementById('preview-container');
 
@@ -202,17 +197,6 @@
     }
   }
 
-  function syncPreviewColsUI() {
-    if (previewContainer) {
-      previewContainer.classList.toggle('is-2col', previewCols === 2);
-    }
-    if (previewColsSeg) {
-      previewColsSeg.querySelectorAll('[data-preview-cols]').forEach((btn) => {
-        btn.classList.toggle('active', parseInt(btn.dataset.previewCols, 10) === previewCols);
-      });
-    }
-  }
-
   function syncAllControlsFromState() {
     a3OrientationSeg.querySelectorAll('[data-a3-orientation]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.a3Orientation === a3Orientation);
@@ -222,7 +206,6 @@
     zoomScaleInput.value = globalScale.toFixed(2);
     pageRangeInput.value = pageRangeStr;
     dividerToggle.checked = dividerEnabled;
-    syncPreviewColsUI();
   }
 
 
@@ -238,6 +221,7 @@
   function clearPageCache() {
     disconnectLazyObserver();
     pageRenderer.clear();
+    viewer.clear();
   }
 
   const getCacheKey = (docId, pageIndex, scaleKey = PREVIEW_CACHE_TAG) => pageRenderer.key(docId, pageIndex, scaleKey);
@@ -537,7 +521,7 @@
   function scrollToPreviewTarget(selector) {
     const el = previewContainer.querySelector(selector);
     if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    viewer.reveal(el);
     const flashClass = el.classList.contains('slot') ? 'slot-flash' : 'sheet-flash';
     el.classList.add(flashClass);
     setTimeout(() => el.classList.remove(flashClass), 900);
@@ -724,6 +708,7 @@
     `;
     const btn = document.getElementById('empty-select-btn');
     if (btn) btn.addEventListener('click', () => fileInput.click());
+    viewer.sync();
   }
 
   function capturePreviewScrollAnchor() {
@@ -775,14 +760,6 @@
       previewScrollArea.scrollTop = anchor.scrollTop;
     }
     previewScrollArea.scrollLeft = anchor.scrollLeft;
-  }
-
-  function updateUIZoom() {
-    const anchor = capturePreviewScrollAnchor();
-    previewContainer.style.setProperty('--ui-zoom', String(uiZoom));
-    previewContainer.classList.toggle('is-zoomed-in', uiZoom > 1.001);
-    previewZoomLevel.textContent = `${Math.round(uiZoom * 100)}%`;
-    restorePreviewScrollAnchor(anchor);
   }
 
   function updatePreviewScale() {
@@ -1058,12 +1035,12 @@
               img.dataset.slotW = String(slotW);
               img.dataset.slotH = String(slotH);
 
+              img.dataset.docId = srcId;
+              img.dataset.pageIndex = String(item.pageIndex);
               if (cached && cached.url) {
                 ExplorerUI.applyPagePreview(Model, img, cached, true);
                 img.dataset.loaded = '1';
               } else {
-                img.dataset.docId = srcId;
-                img.dataset.pageIndex = String(item.pageIndex);
                 slotEl.classList.add('is-loading');
                 lazyImages.push(img);
               }
@@ -1139,28 +1116,23 @@
 
     if (myToken !== renderToken) return;
     previewContainer.replaceChildren(frag);
-    if (scrollAnchor) {
-      restorePreviewScrollAnchor(scrollAnchor);
-    }
+    viewer.sync({ w: physicalW, h: physicalH });
+    if (scrollAnchor) restorePreviewScrollAnchor(scrollAnchor);
     refreshExplorer(computedByDocId);
     updateSummaryUI(computedByDocId);
 
     if (lazyImages.length > 0) {
       if (typeof IntersectionObserver === 'function') {
+        // 画面の外のシートは組まれないので、シート単位で見張る
         pageLazyObserver = new IntersectionObserver((entries) => {
           if (myToken !== renderToken) return;
           for (const entry of entries) {
-            if (entry.isIntersecting) {
-              pageLazyObserver.unobserve(entry.target);
-              hydrateLazyImage(entry.target, myToken);
-            }
+            if (!entry.isIntersecting) continue;
+            pageLazyObserver.unobserve(entry.target);
+            entry.target.querySelectorAll('.page-preview-img').forEach((img) => hydrateLazyImage(img, myToken));
           }
-        }, {
-          root: previewScrollArea || null,
-          rootMargin: '800px 0px',
-          threshold: 0.01
-        });
-        lazyImages.forEach((img) => pageLazyObserver.observe(img));
+        }, { root: previewScrollArea || null, rootMargin: '800px 0px' });
+        new Set(lazyImages.map((img) => img.closest('.sheet-wrapper'))).forEach((wrapper) => pageLazyObserver.observe(wrapper));
       } else {
         lazyImages.forEach((img) => hydrateLazyImage(img, myToken));
       }
@@ -1470,6 +1442,17 @@
     }
   }
 
+  const viewer = window.N1Viewer.create({
+    view: previewScrollArea,
+    container: previewContainer,
+    active: () => documents.length > 0 && previewContainer.querySelector('.sheet-wrapper, .n1-doc-divider') !== null,
+    cols: () => previewCols,
+    setCols: (n) => { previewCols = n; saveSettings(); },
+    sourceOf: getSourceDoc,
+    baseOf: (doc, index) => getCachedPageBitmap(doc, index),
+    menu: null
+  });
+
   function init() {
     if (typeof window.pdfjsLib !== 'undefined') {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN_BASE}/pdf.worker.min.js`;
@@ -1494,32 +1477,6 @@
         handleFiles(e.target.files);
         fileInput.value = '';
       }
-    });
-
-    if (previewColsSeg) {
-      previewColsSeg.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-preview-cols]');
-        if (!btn) return;
-        const nextCols = parseInt(btn.dataset.previewCols, 10) === 2 ? 2 : 1;
-        if (nextCols !== previewCols) {
-          previewCols = nextCols;
-          saveSettings();
-          syncPreviewColsUI();
-        }
-      });
-    }
-
-    btnZoomIn.addEventListener('click', () => {
-      uiZoom = clamp(Number((uiZoom + 0.1).toFixed(2)), 0.3, 3.0);
-      updateUIZoom();
-    });
-    btnZoomOut.addEventListener('click', () => {
-      uiZoom = clamp(Number((uiZoom - 0.1).toFixed(2)), 0.3, 3.0);
-      updateUIZoom();
-    });
-    previewZoomLevel.addEventListener('click', () => {
-      uiZoom = 1.0;
-      updateUIZoom();
     });
 
     a3OrientationSeg.addEventListener('click', (e) => {

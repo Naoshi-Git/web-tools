@@ -1,6 +1,6 @@
 // CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private.
 /**
- * Web Tools Unified T3 UI Runtime v3.3.1
+ * Web Tools Unified T3 UI Runtime v3.4.0
  * - Theme management (Light / Dark / System) persisted under `konlab-theme`
  * - Resizable left sidebar (`t3-sidebar-width`) & docked right drawer (`t3-right-drawer-width`)
  * - Compact floating tool settings popover (`data-t3-popover-toggle`) with dynamic right-drawer inset
@@ -13,7 +13,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '3.3.1';
+  const SUITE_VERSION = '3.4.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -222,6 +222,21 @@
       });
     },
 
+    /** 値を読み出さずに、残っているかだけを確かめる */
+    async has(key) {
+      const db = isCacheEnabled() ? await openDB() : null;
+      if (!db) return false;
+      return new Promise((resolve) => {
+        try {
+          const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).count(key);
+          req.onsuccess = () => resolve(req.result > 0);
+          req.onerror = () => resolve(false);
+        } catch (_) {
+          resolve(false);
+        }
+      });
+    },
+
     async set(key, value, opts = {}) {
       if (!isCacheEnabled()) return false;
       const db = await openDB();
@@ -235,6 +250,7 @@
           tx.objectStore(IDB_STORE).put(record);
           tx.oncomplete = () => resolve(true);
           tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);   // 容量不足など、確定の段階での失敗
         } catch (_) {
           resolve(false);
         }
@@ -252,6 +268,7 @@
           tx.objectStore(IDB_STORE).delete(key);
           tx.oncomplete = () => resolve(true);
           tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);   // 容量不足など、確定の段階での失敗
         } catch (_) {
           resolve(false);
         }
@@ -268,6 +285,7 @@
             tx.objectStore(IDB_STORE).clear();
             tx.oncomplete = () => resolve(true);
             tx.onerror = () => resolve(false);
+            tx.onabort = () => resolve(false);   // 容量不足など、確定の段階での失敗
           } catch (_) {
             resolve(false);
           }

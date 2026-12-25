@@ -1,5 +1,5 @@
 /**
- * N-in-1 PDF Explorer & Sheet Grouping Data Model (v3.3.1)
+ * N-in-1 PDF Explorer & Sheet Grouping Data Model (v3.4.0)
  * Pure, framework-free state helpers shared by the browser UI and Node unit tests.
  *
  * Design invariant:
@@ -517,6 +517,56 @@
     return true;
   }
 
+  /**
+   * Move several items at once, keeping their order, next to `toUid` in `toDocId` (or to its end when `toUid` is null).
+   * Returns false when the result is the same order.
+   */
+  function moveItems(documents, uidSet, toDocId, toUid = null, position = 'before') {
+    const targets = toUidSet(uidSet);
+    const toDoc = Array.isArray(documents) && documents.find((d) => d.id === toDocId);
+    if (!toDoc || targets.size === 0) return false;
+    const order = () => documents.map((d) => d.items.map((it) => it.uid).join()).join('|');
+    const before = order();
+    let at = toUid === null ? toDoc.items.length : toDoc.items.findIndex((it) => it.uid === toUid);
+    if (at === -1) return false;
+    if (toUid !== null && position === 'after') at += 1;
+    at -= toDoc.items.slice(0, at).filter((it) => targets.has(it.uid)).length;
+    const moved = [];
+    for (const doc of documents) {
+      doc.items = doc.items.filter((item) => {
+        if (!targets.has(item.uid)) return true;
+        if (item.type === 'page') {
+          if (!item.sourceDocId) item.sourceDocId = doc.id;
+          if (!item.sourceDocName) item.sourceDocName = doc.name;
+        }
+        moved.push(item);
+        return false;
+      });
+    }
+    toDoc.items.splice(at, 0, ...moved);
+    return order() !== before;
+  }
+
+  /** Move the given items one visible step backward (-1) or forward (+1) inside their own documents. `shown`: uids on the sheets. */
+  function nudgeItems(documents, uidSet, delta, shown = null) {
+    const targets = toUidSet(uidSet);
+    let changed = false;
+    for (const doc of documents) {
+      const n = doc.items.length;
+      for (let k = 0; k < n; k++) {
+        const i = delta < 0 ? k : n - 1 - k;
+        if (!targets.has(doc.items[i].uid)) continue;
+        let j = i + delta;
+        while (doc.items[j] && (shown ? !shown.has(doc.items[j].uid) : doc.items[j].isHidden) && !targets.has(doc.items[j].uid)) j += delta;
+        if (!doc.items[j] || targets.has(doc.items[j].uid)) continue;
+        const [item] = doc.items.splice(i, 1);
+        doc.items.splice(j, 0, item);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   function toggleHideItem(doc, uid) {
     if (!doc || !Array.isArray(doc.items)) return null;
     const item = doc.items.find((it) => it.uid === uid);
@@ -704,6 +754,8 @@
     moveItemAcrossDocs,
     appendItemToDoc,
     moveItemByOffset,
+    moveItems,
+    nudgeItems,
     toggleHideItem,
     toggleA3FullItem,
     restoreAllHiddenInDoc,

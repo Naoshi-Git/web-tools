@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 右と下のパネル（ファイル・ページ・レイヤー・部品） v3.3.1 */
+/* PDF 注釈エディター 右と下のパネル（ファイル・ページ・レイヤー・部品） v3.4.0 */
 (() => {
   'use strict';
 
@@ -26,8 +26,9 @@
   };
   const icon = (name) => { const s = svg('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }); s.innerHTML = ICON[name]; return s; };
   const iconBtn = (name, label, fn, cls = '') => h('button', { type: 'button', class: 'pe-mini ' + cls, 'aria-label': label, title: label, onclick: (e) => { e.stopPropagation(); fn(e); } }, icon(name));
-  const hostOf = (name) => (bottom.contains(pane[name]) ? bottom : drawer);
-  const isOpen = (name) => !hostOf(name).classList.contains('collapsed') && pane[name].classList.contains('active');
+  let dock = null;
+  const isOpen = (name) => !!dock && dock.isOpen(name);
+  const openTab = (name) => dock.openTab(name);
   const mb = (n) => (n / 1048576).toFixed(n < 1048576 ? 2 : 1) + ' MB';
 
   /* ================= 持ち運べる部品 ================= */
@@ -500,12 +501,12 @@
     const p = app.doc.loaded ? PE.currentPage() : null;
     thumbs.forEach((t) => {
       const on = !!p && t.doc === app.doc && t.k === p.index;
-      if (on && !t.div.classList.contains('is-current') && hostOf('pages') === bottom) { const b = $('pe-thumbs'), r = t.div.getBoundingClientRect(), v = b.getBoundingClientRect(); if (r.left < v.left || r.right > v.right) b.scrollLeft += r.left - v.left - (v.width - r.width) / 2; }
+      if (on && !t.div.classList.contains('is-current') && dock.hostOf('pages') === bottom) { const b = $('pe-thumbs'), r = t.div.getBoundingClientRect(), v = b.getBoundingClientRect(); if (r.left < v.left || r.right > v.right) b.scrollLeft += r.left - v.left - (v.width - r.width) / 2; }
       t.div.classList.toggle('is-current', on);
     });
   }
   $('pe-order').addEventListener('click', (e) => { const b = e.target.closest('[data-order]'); if (b) { order = b.dataset.order; PE.savePrefs({ order }); renderPages(); } });
-  $('pe-thumbs').addEventListener('wheel', (e) => { const b = $('pe-thumbs'); if (hostOf('pages') !== bottom || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) || b.scrollWidth <= b.clientWidth) return; e.preventDefault(); b.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY; }, { passive: false });
+  $('pe-thumbs').addEventListener('wheel', (e) => { const b = $('pe-thumbs'); if (dock.hostOf('pages') !== bottom || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) || b.scrollWidth <= b.clientWidth) return; e.preventDefault(); b.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY; }, { passive: false });
 
   /* ================= レイヤー ================= */
   const LAYERS = [['add', '書き足し'], ['annot', 'PDF の注釈'], ['red', '赤入れ'], ['body', '本文']];
@@ -618,64 +619,6 @@
 
   /* ================= 共通 ================= */
   function closeDrawer() { const b = drawer.querySelector('[data-t3-drawer-close]'); if (b && !drawer.classList.contains('collapsed')) b.click(); }
-  function openTab(name) {
-    const host = hostOf(name);
-    host.querySelector(`[data-tab-target="${pane[name].id}"]`).click();
-    if (host.classList.contains('collapsed')) toggleHost(host);
-  }
-  const toggleHost = (host) => (host === bottom ? showBottom(bottom.classList.contains('collapsed')) : document.querySelector('[data-t3-drawer-toggle="peDrawer"]').click());
-
-  /* ---------- 下のパネル ---------- */
-  function showBottom(on) {
-    // 欄をすべて右へ移してあるときは、ページの一覧を下に戻して開く
-    if (on && !bottom.querySelector('.t3-tab-pane')) dock('pages', bottom);
-    bottom.classList.toggle('collapsed', !on);
-    bottom.inert = !on;
-    $('pe-bottom-toggle').setAttribute('aria-pressed', String(on));
-    renderOpen();
-  }
-  function setHeight(px, save) {
-    const full = bottom.parentNode.clientHeight || 800, v = clamp(Math.round(px), 120, Math.max(140, full - 180));
-    bottom.style.setProperty('--h', v + 'px');
-    $('pe-bottom-grip').setAttribute('aria-valuenow', v);
-    if (save) PE.savePrefs({ bottomH: v });
-    return v;
-  }
-  /** 欄を右と下のパネルの間で移す。それぞれのパネルには、置いてある欄のタブだけを出す */
-  function dock(name, host) {
-    const from = hostOf(name), id = pane[name].id;
-    if (from === host) return;
-    host.querySelector('.t3-right-drawer-body').append(pane[name]);
-    for (const x of [drawer, bottom]) x.querySelector(`[data-tab-target="${id}"]`).hidden = x !== host;
-    const next = from.querySelector('.t3-panel-tab:not([hidden])');
-    if (next) { if (!from.querySelector('.t3-tab-pane.active')) next.click(); } else if (!from.classList.contains('collapsed')) toggleHost(from);
-    host.querySelector(`[data-tab-target="${id}"]`).click();
-  }
-  const nameOfActive = (host) => Object.keys(pane).find((n) => hostOf(n) === host && pane[n].classList.contains('active'));
-  document.querySelectorAll('[data-dock]').forEach((b) => b.addEventListener('click', () => {
-    const down = b.dataset.dock === 'bottom', name = nameOfActive(down ? drawer : bottom);
-    if (!name) return;
-    dock(name, down ? bottom : drawer);
-    PE.savePrefs({ dock: Object.fromEntries(Object.keys(pane).map((n) => [n, hostOf(n) === bottom ? 'bottom' : 'right'])) });
-    if (hostOf(name).classList.contains('collapsed')) toggleHost(hostOf(name)); else renderOpen();
-  }));
-  // 欄が 1 つもない右のパネルを開いたときは、ファイルの一覧を戻す
-  new MutationObserver(() => { if (!drawer.classList.contains('collapsed') && !drawer.querySelector('.t3-tab-pane')) dock('files', drawer); renderOpen(); }).observe(drawer, { attributes: true, attributeFilter: ['class'] });
-  $('pe-bottom-toggle').addEventListener('click', () => toggleHost(bottom));
-  $('pe-bottom-close').addEventListener('click', () => showBottom(false));
-  const grip = $('pe-bottom-grip');
-  grip.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    grip.setPointerCapture(e.pointerId);
-    const y = e.clientY, h0 = bottom.offsetHeight;
-    const move = (m) => setHeight(h0 + y - m.clientY);
-    const end = () => { grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', end); grip.removeEventListener('pointercancel', end); setHeight(bottom.offsetHeight, true); };
-    grip.addEventListener('pointermove', move);
-    grip.addEventListener('pointerup', end);
-    grip.addEventListener('pointercancel', end);
-  });
-  grip.addEventListener('keydown', (e) => { const d = { ArrowUp: 24, ArrowDown: -24 }[e.key]; if (d) { e.preventDefault(); setHeight(bottom.offsetHeight + d, true); } });
-  grip.addEventListener('dblclick', () => setHeight(220, true));
   function renderOpen() {
     renderFiles();
     renderPages();
@@ -704,10 +647,11 @@
     if (isOpen('layers') && app.selPage < 0) later();
   });
   bus.addEventListener('many', () => openTab('files'));
-  [drawer, bottom].forEach((x) => x.addEventListener('t3:tabchange', renderOpen));
-  setHeight(PE.prefs().bottomH || 220);
-  Object.entries(PE.prefs().dock || {}).forEach(([n, at]) => { if (pane[n]) dock(n, at === 'bottom' ? bottom : drawer); });
+  dock = window.WebToolsDock.create({
+    drawer, bottom, panes: pane, home: { bottom: 'pages', right: 'files' }, toggleButton: $('pe-bottom-toggle'),
+    prefs: PE.prefs(), save: PE.savePrefs, onChange: () => { if (dock) renderOpen(); }
+  });
   renderOpen();
 
-  Object.assign(PE, { panel: { openTab, h, mb, labelOf, icon, iconBtn, isOpen, toPortable, fromPortable, moveBy, uprightOf } });
+  Object.assign(PE, { clipboard: { paste: pasteClip, get has() { return !!clip; } }, panel: { openTab, h, mb, labelOf, icon, iconBtn, isOpen, toPortable, fromPortable, moveBy, uprightOf } });
 })();
