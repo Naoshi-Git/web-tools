@@ -44,8 +44,10 @@ for (const rel of htmlFiles) {
   if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html'].includes(rel)) {
     if (!text.includes(`src="pdf-shared.js?v=${version}"`)) fail(`${rel} missing versioned pdf-shared.js`);
   }
-  if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'pdf-editor/index.html', 'tiff-annotator/index.html'].includes(rel) &&
+  if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'pdf-editor/index.html'].includes(rel) &&
       !text.includes('<html lang="ja" data-t3-drawer-collapse-below="960">')) fail(`${rel} missing 960px drawer contract`);
+  if (rel === 'tiff-annotator/index.html' &&
+      !text.includes('<html lang="ja" data-t3-drawer-collapse-below="720"')) fail(`${rel} missing 720px drawer contract`);
   if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'n-in-1-pdf/guide.html', 'pdf-editor/index.html', 'tiff-annotator/index.html'].includes(rel)) {
     if (!text.includes('src="../shared/t3-boot.js')) fail(`${rel} missing shared t3-boot.js`);
     if (!/data-t3-sidebar[^>]*data-t3-preload-fallback="true"/.test(text)) fail(`${rel} sidebar missing preload fallback opt-in`);

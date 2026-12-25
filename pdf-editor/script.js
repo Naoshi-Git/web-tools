@@ -1,4 +1,4 @@
-/* PDF 注釈エディター 画面・操作 v3.4.0 */
+/* PDF 注釈エディター 画面・操作 v3.4.1 */
 (() => {
   'use strict';
 
@@ -23,7 +23,7 @@
     colorBtn: $('pe-color'), colorDot: $('pe-color-dot'), palette: $('pe-palette'), targets: $('pe-paint-target'), noColor: $('pe-no-color'), plate: $('pe-plate'), alpha: $('pe-alpha'), fmtCopy: $('pe-fmt-copy'), fmtPaste: $('pe-fmt-paste'), width: $('pe-width'), widthWrap: $('pe-width-wrap'),
     dash: $('pe-dash'), dashWrap: $('pe-dash-wrap'), penOpts: $('pe-pen-opts'), penWidth: $('pe-pen-width'), penDash: $('pe-pen-dash'), custom: $('pe-custom-color'),
     zoomBar: $('pe-zoom'), zoomIn: $('pe-zoom-in'), zoomOut: $('pe-zoom-out'), zoomVal: $('pe-zoom-val'), fitWidth: $('pe-fit-width'), fitPage: $('pe-fit-page'), cols: $('pe-cols'),
-    frames: $('pe-frames'), lockBody: $('pe-lock-body'), loading: $('pe-loading'), loadingText: $('pe-loading-text'),
+    frames: $('pe-frames'), lockBody: $('pe-lock-body'), showHelp: $('pe-show-help'), loading: $('pe-loading'), loadingText: $('pe-loading-text'),
     saveDlg: $('pe-save-dialog'), saveForm: $('pe-save-form'), saveOver: $('pe-save-over'), saveOverRow: $('pe-save-over-row'), saveOverNote: $('pe-save-over-note'),
     savePrefix: $('pe-save-prefix'), prefixText: $('pe-prefix-text'), nameText: $('pe-name-text'),
     savePreview: $('pe-save-preview'), saveWarn: $('pe-save-warn'), saveGo: $('pe-save-go'), saveShare: $('pe-save-share')
@@ -42,7 +42,7 @@
     edits: null, sections: null, marks: null, thumbs: [], resolving: new Map()
   });
   const app = {
-    docs: [], doc: blankDoc(), tool: 'select', multi: false, frames: false, lockBody: false, cols: 1, fit: 'auto',
+    docs: [], doc: blankDoc(), tool: 'select', multi: false, frames: false, lockBody: false, showHelp: true, cols: 1, fit: 'auto',
     color: COLORS[0], fill: null, target: 'all', format: null, lw: 1.6, dash: 'solid', loadId: 0, scale: 1
   };
   ['bytes', 'name', 'handle', 'stamp', 'viewPdf', 'infos', 'pages', 'state', 'initial', 'undo', 'redo', 'savedState', 'sel', 'selPage', 'fontMaps', 'numericEdit', 'zoom']
@@ -52,9 +52,9 @@
 
   let prefs = {};
   try { prefs = JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch (_) { /* 既定値のまま */ }
-  Object.assign(app, { color: prefs.color || app.color, lw: prefs.lw || app.lw, dash: prefs.dash || 'solid', frames: !!prefs.frames, lockBody: !!prefs.lockBody, cols: prefs.cols === 2 ? 2 : 1, fit: ['width', 'page'].includes(prefs.fit) ? prefs.fit : 'auto', fill: prefs.fill || null });
+  Object.assign(app, { color: prefs.color || app.color, lw: prefs.lw || app.lw, dash: prefs.dash || 'solid', frames: !!prefs.frames, lockBody: !!prefs.lockBody, showHelp: prefs.showHelp !== false, cols: prefs.cols === 2 ? 2 : 1, fit: ['width', 'page'].includes(prefs.fit) ? prefs.fit : 'auto', fill: prefs.fill || null });
   function savePrefs(extra) {
-    prefs = { ...prefs, color: app.color, lw: app.lw, dash: app.dash, frames: app.frames, lockBody: app.lockBody, cols: app.cols, fit: app.fit, fill: app.fill, prefix: el.prefixText.value, ...extra };
+    prefs = { ...prefs, color: app.color, lw: app.lw, dash: app.dash, frames: app.frames, lockBody: app.lockBody, showHelp: app.showHelp, cols: app.cols, fit: app.fit, fill: app.fill, prefix: el.prefixText.value, ...extra };
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (_) { /* 保存できなくても続行 */ }
   }
 
@@ -1390,6 +1390,11 @@
   el.custom.addEventListener('change', () => useColor(el.custom.value));
   $('pe-pen-color').addEventListener('click', () => togglePalette('tool'));
 
+  const applyHelp = () => { document.body.classList.toggle('pe-hide-help', !app.showHelp); };
+  el.showHelp.checked = app.showHelp;
+  applyHelp();
+  el.showHelp.addEventListener('change', () => { app.showHelp = el.showHelp.checked; savePrefs(); applyHelp(); });
+
   el.frames.checked = app.frames;
   el.frames.addEventListener('change', () => { app.frames = el.frames.checked; savePrefs(); app.pages.forEach((p) => { if (p.visible) drawOverlay(p); }); });
   el.lockBody.checked = app.lockBody;
@@ -1579,7 +1584,7 @@
   /* ---------- キーボード ---------- */
   const TOOL_KEYS = { v: 'select', h: 'hand', t: 'text', p: 'pen', m: 'marker', l: 'line', 'shift+l': 'arrow', o: 'ellipse', x: 'cross', r: 'rect' };
   document.addEventListener('keydown', (e) => {
-    if (!app.doc.loaded || !el.loading.hidden || document.querySelector('dialog[open], .t3-modal-backdrop.open') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+    if (e.defaultPrevented || !app.doc.loaded || !el.loading.hidden || document.querySelector('dialog[open], .t3-modal-backdrop.open') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
     const k = e.key.toLowerCase(), cmd = e.ctrlKey || e.metaKey;
     const run = (fn) => { e.preventDefault(); fn(); };
     if (cmd && k === 'z') run(e.shiftKey ? redo : undo);

@@ -18,4 +18,6 @@
   } catch (_) {}
   var cutoff = parseInt(root.getAttribute('data-t3-drawer-collapse-below') || '', 10);
   if (Number.isFinite(cutoff) && window.innerWidth <= cutoff) root.classList.add('t3-init-drawer-collapsed');
+  var sbCutoff = parseInt(root.getAttribute('data-t3-sidebar-collapse-below') || '', 10);
+  if (Number.isFinite(sbCutoff) && window.innerWidth <= sbCutoff && window.innerWidth > 860) root.classList.add('t3-init-sidebar-collapsed');
 })();

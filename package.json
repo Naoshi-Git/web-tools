@@ -1,6 +1,6 @@
 {
   "name": "@naoshi/web-tools",
-  "version": "3.4.0",
+  "version": "3.4.1",
   "private": false,
   "description": "Browser-based utility and research web tools suite built on the unified T3 design system.",
   "author": "Naoshi",
@@ -10,28 +10,28 @@
       "id": "n-in-1-pdf",
       "name": "N-in-1 PDF",
       "category": "utility",
-      "version": "3.4.0",
+      "version": "3.4.1",
       "path": "n-in-1-pdf/index.html"
     },
     {
       "id": "a3-pdf",
       "name": "A3拡大・見開きPDF",
       "category": "utility",
-      "version": "3.4.0",
+      "version": "3.4.1",
       "path": "n-in-1-pdf/a3-index.html"
     },
     {
       "id": "pdf-editor",
       "name": "PDF 注釈エディター",
       "category": "utility",
-      "version": "3.4.0",
+      "version": "3.4.1",
       "path": "pdf-editor/index.html"
     },
     {
       "id": "tiff-annotator",
       "name": "TIFF / 画像アノテーター",
       "category": "research",
-      "version": "3.4.0",
+      "version": "3.4.1",
       "path": "tiff-annotator/index.html"
     }
   ],

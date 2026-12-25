@@ -1,4 +1,4 @@
-/* PDF ツール共通の右と下のパネル（欄をパネルの間で移す・高さを変える） v3.4.0 */
+/* PDF ツール共通の右と下のパネル（欄をパネルの間で移す・高さを変える） v3.4.1 */
 /*
  *   const dock = WebToolsDock.create({ drawer, bottom, panes: { pages: el, … }, home: { bottom: 'pages', right: 'files' }, prefs, save, onChange });
  * bottom の中には [data-dock-grip]、[data-dock-close]、各欄のタブ（置いていない欄は hidden）を書いておく。
