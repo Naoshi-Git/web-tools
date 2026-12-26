@@ -1,4 +1,4 @@
-/* PDF 注釈エディター まとめて書き出す（結合・生徒ごと・ページ番号ごと・容量・ZIP） v3.4.1 */
+/* PDF 注釈エディター まとめて書き出す（結合・生徒ごと・ページ番号ごと・容量・ZIP） v3.4.2 */
 (() => {
   'use strict';
 
@@ -7,7 +7,38 @@
   const $ = (id) => document.getElementById(id);
   const dlg = $('pe-export-dialog'), form = $('pe-export-form');
   const ui = { docs: $('pe-ex-docs'), mode: $('pe-ex-mode'), param: $('pe-ex-param'), paramRow: $('pe-ex-param-row'), paramLabel: $('pe-ex-param-label'), name: $('pe-ex-name'), limit: $('pe-ex-limit'), mb: $('pe-ex-mb'), list: $('pe-ex-list'), status: $('pe-ex-status'), paste: $('pe-ex-paste'), pasteBox: $('pe-ex-paste-box'), zip: $('pe-ex-zip'), folder: $('pe-ex-folder'), each: $('pe-ex-each'), over: $('pe-ex-over'), log: $('pe-ex-log'), cancel: $('pe-ex-close') };
-  const yieldUi = () => new Promise((r) => setTimeout(r, 0));
+  const yieldWaiters = [];
+  let yieldChannel = null;
+  const yieldViaChannel = () => {
+    if (typeof MessageChannel !== 'function') return Promise.resolve();
+    if (!yieldChannel) {
+      yieldChannel = new MessageChannel();
+      yieldChannel.port1.onmessage = () => { const next = yieldWaiters.shift(); if (next) next(); };
+    }
+    return new Promise((r) => { yieldWaiters.push(r); yieldChannel.port2.postMessage(null); });
+  };
+  const yieldUi = () => {
+    if (document.hidden) return yieldViaChannel();
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        document.removeEventListener('visibilitychange', onVis);
+        resolve();
+      };
+      const onVis = () => {
+        if (document.hidden) {
+          clearTimeout(t);
+          document.removeEventListener('visibilitychange', onVis);
+          yieldViaChannel().then(finish);
+        }
+      };
+      const t = setTimeout(finish, 0);
+      document.addEventListener('visibilitychange', onVis);
+    });
+  };
 
   /* ================= 容量 ================= */
   const LEVELS = [[220, 0.82], [200, 0.76], [170, 0.72], [150, 0.68], [130, 0.62], [110, 0.56], [96, 0.5]];
