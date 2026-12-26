@@ -1,5 +1,5 @@
 /**
- * N-in-1 PDF Layout Generator v3.4.1
+ * N-in-1 PDF Layout Generator v3.4.2
  * - Multi-PDF loading, merging (including 1-up 1-page PDF merge), and PDF-level reordering
  * - Obsidian-inspired 3-level Explorer Tree (PDF > Sheet > Page) via N1ExplorerModel & N1ExplorerUI
  * - In-place hidden/excluded pages, blank page insertion, page duplication, sheet & page reordering
@@ -18,6 +18,7 @@
   }
 
   const PRESET_STORAGE_KEY = 'nIn1Presets';
+  const EXPORT_HISTORY_STORAGE_KEY = 'n1pdf-export-history-v1';
   const SETTINGS_STORAGE_KEY = 'n1pdf-settings-v3';
   const LAST_FILES_CACHE_KEY = 'n1pdf-last-files';
   const WORKSPACE_STATE_CACHE_KEY = 'n1pdf-workspace-state';
@@ -182,7 +183,129 @@
   const updateLoadingProgress = (...args) => loadingController.update(...args);
   const hideLoading = () => loadingController.hide();
 
-  const { notify, formatBytes, clamp } = window.N1PdfShared;
+  const { notify, formatBytes, clamp, yieldForExport } = window.N1PdfShared;
+  const DIVIDER_LABELS = {
+    none: 'なし',
+    inner: '内側罫線',
+    all: '全罫線',
+    vertical: '縦区切り',
+    horizontal: '横区切り'
+  };
+  const printBlobTimers = new Map();
+  let exportHistoryUI = null;
+
+  function releasePrintBlobUrl(url) {
+    if (!url || !printBlobTimers.has(url)) return;
+    clearTimeout(printBlobTimers.get(url));
+    printBlobTimers.delete(url);
+    try { URL.revokeObjectURL(url); } catch (_) { /* ignore */ }
+  }
+
+  function trackPrintBlobUrl(url, ttlMs = 300000) {
+    if (!url) return;
+    if (printBlobTimers.has(url)) clearTimeout(printBlobTimers.get(url));
+    printBlobTimers.set(url, setTimeout(() => releasePrintBlobUrl(url), ttlMs));
+  }
+
+  function clearPrintBlobUrls() {
+    for (const url of Array.from(printBlobTimers.keys())) {
+      releasePrintBlobUrl(url);
+    }
+  }
+
+  function parseFiniteInt(value, fallback, min, max) {
+    if (typeof value !== 'number' && !(typeof value === 'string' && value.trim() !== '')) return fallback;
+    const num = Number(value);
+    if (!Number.isFinite(num)) return fallback;
+    return clamp(Math.trunc(num), min, max);
+  }
+
+  function parseFiniteFloat(value, fallback, min, max) {
+    if (typeof value !== 'number' && !(typeof value === 'string' && value.trim() !== '')) return fallback;
+    const num = Number(value);
+    if (!Number.isFinite(num)) return fallback;
+    return Number(clamp(num, min, max).toFixed(2));
+  }
+
+  function normalizeLayoutSettings(raw) {
+    const s = raw && typeof raw === 'object' ? raw : {};
+    const nextPaper = Object.hasOwn(PAPER_SIZES, s.paperSize) ? s.paperSize : DEFAULT_SETTINGS.paperSize;
+    const nextOri = s.orientation === 'Landscape' ? 'Landscape' : 'Portrait';
+    const hasCols = (typeof s.gridCols === 'number' || (typeof s.gridCols === 'string' && s.gridCols.trim() !== '')) && Number.isFinite(Number(s.gridCols));
+    const hasRows = (typeof s.gridRows === 'number' || (typeof s.gridRows === 'string' && s.gridRows.trim() !== '')) && Number.isFinite(Number(s.gridRows));
+    const hasN = (typeof s.nValue === 'number' || (typeof s.nValue === 'string' && s.nValue.trim() !== '')) && Number.isFinite(Number(s.nValue));
+    let cols = DEFAULT_SETTINGS.gridCols;
+    let rows = DEFAULT_SETTINGS.gridRows;
+    if (hasCols && hasRows) {
+      cols = parseFiniteInt(s.gridCols, DEFAULT_SETTINGS.gridCols, 1, 6);
+      rows = parseFiniteInt(s.gridRows, DEFAULT_SETTINGS.gridRows, 1, 6);
+    } else if (hasN) {
+      const g = getPresetGrid(parseInt(s.nValue, 10), nextOri);
+      cols = g.cols;
+      rows = g.rows;
+    }
+    const nextDivider = Object.hasOwn(DIVIDER_LABELS, s.dividerMode) ? s.dividerMode : DEFAULT_SETTINGS.dividerMode;
+    return {
+      paperSize: nextPaper,
+      orientation: nextOri,
+      gridCols: cols,
+      gridRows: rows,
+      layoutDirection: s.layoutDirection === 'column' ? 'column' : 'row',
+      globalScale: parseFiniteFloat(s.globalScale, DEFAULT_SETTINGS.globalScale, 0.1, 3.0),
+      marginMm: parseFiniteInt(s.marginMm, DEFAULT_SETTINGS.marginMm, 0, 50),
+      globalPaddingMm: parseFiniteInt(s.globalPaddingMm, DEFAULT_SETTINGS.globalPaddingMm, 0, 50),
+      cellGapMm: parseFiniteInt(s.cellGapMm, DEFAULT_SETTINGS.cellGapMm, 0, 30),
+      dividerMode: nextDivider,
+      printPageNumbers: s.printPageNumbers === true
+    };
+  }
+
+  function isDefaultLayoutSettings(raw) {
+    const s = normalizeLayoutSettings(raw);
+    return (
+      s.paperSize === DEFAULT_SETTINGS.paperSize &&
+      s.orientation === DEFAULT_SETTINGS.orientation &&
+      s.gridCols === DEFAULT_SETTINGS.gridCols &&
+      s.gridRows === DEFAULT_SETTINGS.gridRows &&
+      s.layoutDirection === DEFAULT_SETTINGS.layoutDirection &&
+      Math.abs(s.globalScale - DEFAULT_SETTINGS.globalScale) < 1e-6 &&
+      s.marginMm === DEFAULT_SETTINGS.marginMm &&
+      s.globalPaddingMm === DEFAULT_SETTINGS.globalPaddingMm &&
+      s.cellGapMm === DEFAULT_SETTINGS.cellGapMm &&
+      s.dividerMode === DEFAULT_SETTINGS.dividerMode &&
+      s.printPageNumbers === DEFAULT_SETTINGS.printPageNumbers
+    );
+  }
+
+  function formatLayoutSummary(raw) {
+    const s = normalizeLayoutSettings(raw);
+    const oriLabel = s.orientation === 'Landscape' ? '横' : '縦';
+    const nUp = s.gridCols * s.gridRows;
+    const primary = `${s.paperSize}${oriLabel} · ${s.gridCols}×${s.gridRows} (${nUp}-up)`;
+    const compact = `${s.paperSize}${oriLabel} ${s.gridCols}×${s.gridRows}`;
+    const details = [];
+    if (s.globalPaddingMm > 0) details.push(`余白${s.globalPaddingMm}mm`);
+    if (s.cellGapMm > 0) details.push(`間隔${s.cellGapMm}mm`);
+    if (s.marginMm > 0) details.push(`とじ代${s.marginMm}mm`);
+    if (Math.abs(s.globalScale - 1.0) >= 0.01) details.push(`${s.globalScale.toFixed(2)}×`);
+    if (s.layoutDirection === 'column') details.push('N型');
+    if (s.dividerMode !== 'none') details.push(DIVIDER_LABELS[s.dividerMode]);
+    if (s.printPageNumbers) details.push('頁番号');
+    return { primary, compact, details: details.length ? details.join(' · ') : '余白0 · 1.00×' };
+  }
+
+  function suggestPresetName(raw, presetsObj) {
+    const s = normalizeLayoutSettings(raw);
+    const oriLabel = s.orientation === 'Landscape' ? '横' : '縦';
+    const nUp = s.gridCols * s.gridRows;
+    let base = `${s.paperSize}${oriLabel} ${nUp}-up`;
+    if (s.globalPaddingMm > 0) base += ` 余白${s.globalPaddingMm}`;
+    else if (s.marginMm > 0) base += ` とじ代${s.marginMm}`;
+    if (!presetsObj || !Object.hasOwn(presetsObj, base)) return base;
+    let i = 2;
+    while (Object.hasOwn(presetsObj, `${base} (${i})`)) i++;
+    return `${base} (${i})`;
+  }
 
 
   function getPresetGrid(n, ori) {
@@ -272,7 +395,7 @@
   }
 
   // Settings Persistence
-  const layoutSettings = () => ({
+  const layoutSettings = () => normalizeLayoutSettings({
     paperSize, orientation, gridCols, gridRows, layoutDirection, globalScale,
     marginMm, globalPaddingMm, cellGapMm, dividerMode, printPageNumbers
   });
@@ -285,6 +408,7 @@
     }
     updateResetButtonState();
     remember();
+    exportHistoryUI?.syncCurrent();
   }
 
   function restoreSettings() {
@@ -298,17 +422,18 @@
 
   function applySettings(s) {
       if (!s || typeof s !== 'object') return;
-      if (Object.hasOwn(PAPER_SIZES, s.paperSize)) paperSize = s.paperSize;
-      if (s.orientation === 'Portrait' || s.orientation === 'Landscape') orientation = s.orientation;
-      if (Number.isFinite(s.gridCols)) gridCols = clamp(parseInt(s.gridCols, 10), 1, 6);
-      if (Number.isFinite(s.gridRows)) gridRows = clamp(parseInt(s.gridRows, 10), 1, 6);
-      if (s.layoutDirection === 'row' || s.layoutDirection === 'column') layoutDirection = s.layoutDirection;
-      if (Number.isFinite(s.globalScale)) globalScale = clamp(parseFloat(s.globalScale), 0.1, 3.0);
-      if (Number.isFinite(s.marginMm)) marginMm = clamp(parseInt(s.marginMm, 10), 0, 50);
-      if (Number.isFinite(s.globalPaddingMm)) globalPaddingMm = clamp(parseInt(s.globalPaddingMm, 10), 0, 50);
-      if (Number.isFinite(s.cellGapMm)) cellGapMm = clamp(parseInt(s.cellGapMm, 10), 0, 30);
-      if (typeof s.dividerMode === 'string') dividerMode = s.dividerMode;
-      printPageNumbers = s.printPageNumbers === true;
+      const n = normalizeLayoutSettings({ ...layoutSettings(), ...s });
+      paperSize = n.paperSize;
+      orientation = n.orientation;
+      gridCols = n.gridCols;
+      gridRows = n.gridRows;
+      layoutDirection = n.layoutDirection;
+      globalScale = n.globalScale;
+      marginMm = n.marginMm;
+      globalPaddingMm = n.globalPaddingMm;
+      cellGapMm = n.cellGapMm;
+      dividerMode = n.dividerMode;
+      printPageNumbers = n.printPageNumbers;
       if (s.previewCols === 1 || s.previewCols === 2) previewCols = s.previewCols;
   }
 
@@ -640,6 +765,7 @@
     pageRangeError.hidden = true;
     clearPageCache();
     downloadUrls.clear();
+    exportHistoryUI?.clearPrintReady();
     updateSelectionBarUI();
     updateResetButtonState();
 
@@ -744,6 +870,9 @@
         const addedPages = restoredDocs.reduce((sum, doc) => sum + doc.numPages, 0);
         const label = restoredDocs.length === 1 ? restoredDocs[0].name : `${restoredDocs.length}件のPDF`;
         notify(`${label} (${addedPages}ページ) を読み込みました`, 'success');
+        if (!settings && first) {
+          exportHistoryUI?.suggestRestoreIfUseful();
+        }
       }
     } finally {
       if (!committed) {
@@ -1227,14 +1356,18 @@
   const presetStore = window.N1PdfShared.createPresetStore(PRESET_STORAGE_KEY, () => notify('プリセットの保存に失敗しました。', 'error'));
   const readPresets = () => presetStore.read();
   const writePresets = (presets) => presetStore.write(presets);
+  const exportHistoryStore = window.N1PdfShared.createExportHistoryStore({
+    storageKey: EXPORT_HISTORY_STORAGE_KEY,
+    maxEntries: 6,
+    normalize: normalizeLayoutSettings
+  });
 
   function loadPresets() {
     const presets = readPresets();
     if (Object.keys(presets).length === 0) {
       presets['デフォルト'] = {
-        paperSize: 'A4', orientation: 'Portrait', gridCols: 1, gridRows: 1,
-        layoutDirection: 'row', globalScale: 1.0, marginMm: 0,
-        globalPaddingMm: 0, cellGapMm: 0, dividerMode: 'none'
+        ...normalizeLayoutSettings(DEFAULT_SETTINGS),
+        nValue: 1
       };
       writePresets(presets);
     }
@@ -1247,41 +1380,51 @@
     });
   }
 
-  function applyPreset(name) {
-    const preset = readPresets()[name];
-    if (!preset) return;
-    paperSize = Object.hasOwn(PAPER_SIZES, preset.paperSize) ? preset.paperSize : 'A4';
-    orientation = preset.orientation === 'Landscape' ? 'Landscape' : 'Portrait';
-    if (Number.isFinite(preset.gridCols) && Number.isFinite(preset.gridRows)) {
-      gridCols = clamp(parseInt(preset.gridCols, 10), 1, 6);
-      gridRows = clamp(parseInt(preset.gridRows, 10), 1, 6);
-    } else {
-      const g = getPresetGrid(preset.nValue || 1, orientation);
-      gridCols = g.cols;
-      gridRows = g.rows;
-    }
-    layoutDirection = preset.layoutDirection === 'column' ? 'column' : 'row';
-    globalScale = clamp(parseFloat(preset.globalScale) || 1.0, 0.1, 3.0);
-    marginMm = clamp(preset.marginMm !== undefined ? parseInt(preset.marginMm, 10) : 0, 0, 50);
-    globalPaddingMm = clamp(preset.globalPaddingMm !== undefined ? parseInt(preset.globalPaddingMm, 10) : 0, 0, 50);
-    cellGapMm = clamp(preset.cellGapMm !== undefined ? parseInt(preset.cellGapMm, 10) : 0, 0, 30);
-    dividerMode = preset.dividerMode || 'none';
+  function applyLayoutValues(rawSettings, message) {
+    const n = normalizeLayoutSettings(rawSettings);
+    paperSize = n.paperSize;
+    orientation = n.orientation;
+    gridCols = n.gridCols;
+    gridRows = n.gridRows;
+    layoutDirection = n.layoutDirection;
+    globalScale = n.globalScale;
+    marginMm = n.marginMm;
+    globalPaddingMm = n.globalPaddingMm;
+    cellGapMm = n.cellGapMm;
+    dividerMode = n.dividerMode;
+    printPageNumbers = n.printPageNumbers;
     syncAllControlsFromState();
     updatePreviewScale();
     scheduleRender(0);
-    notify(`プリセット「${name}」を適用しました`, 'info');
+    if (message) notify(message, 'info');
   }
 
-  function savePreset(name) {
+  function applyPreset(name) {
+    const preset = readPresets()[name];
+    if (!preset) return;
+    applyLayoutValues(preset, `プリセット「${name}」を適用しました`);
+  }
+
+  function savePreset(name, customSettings = null) {
     const presets = readPresets();
+    const target = normalizeLayoutSettings(customSettings || layoutSettings());
     presets[name] = {
-      paperSize, orientation, gridCols, gridRows, nValue: gridCols * gridRows,
-      layoutDirection, globalScale, marginMm, globalPaddingMm, cellGapMm, dividerMode
+      ...target,
+      nValue: target.gridCols * target.gridRows
     };
     writePresets(presets);
     loadPresets();
-    presetSelect.value = name;
-    btnDeletePreset.classList.remove('hidden');
+    const curSig = exportHistoryStore.signatureOf(layoutSettings());
+    if (exportHistoryStore.signatureOf(target) === curSig) {
+      presetSelect.value = name;
+      presetNameInput.value = name;
+      btnDeletePreset.classList.remove('hidden');
+    } else if (presetSelect.value === name || presetNameInput.value.trim() === name) {
+      presetSelect.value = '';
+      presetNameInput.value = '';
+      btnDeletePreset.classList.add('hidden');
+    }
+    exportHistoryUI?.render();
     notify(`プリセット「${name}」を保存しました`, 'success');
   }
 
@@ -1292,6 +1435,7 @@
     loadPresets();
     presetNameInput.value = '';
     btnDeletePreset.classList.add('hidden');
+    exportHistoryUI?.render();
     notify(`プリセット「${name}」を削除しました`, 'info');
   }
 
@@ -1814,7 +1958,7 @@
         `${srcEntry.name} · 対象 ${variations.length} ページ → 出力 ${totalOutputSheets} シート`,
         Math.round((sIdx / Math.max(1, sourceIds.length)) * 35)
       );
-      await new Promise((r) => setTimeout(r, 0));
+      await yieldForExport();
       checkExportCancelled();
 
       const srcDoc = await PDFDocument.load(new Uint8Array(srcEntry.buffer));
@@ -1917,14 +2061,14 @@
           `配置済み ${totalVisibleSlots} ページ枠 · ${pct}%`,
           pct
         );
-        if (completedSheets % 3 === 0) await new Promise((r) => setTimeout(r, 0));
+        if (completedSheets % 3 === 0) await yieldForExport();
       }
     }
 
     checkExportCancelled();
     if (dividerMode !== 'none') {
       setLoadingStage('分割線を描画中...', `${totalOutputSheets} シート`, 88);
-      await new Promise((r) => setTimeout(r, 0));
+      await yieldForExport();
       const pages = finalDoc.getPages();
       const color = rgb(0.5, 0.5, 0.5);
       const thickness = 0.5;
@@ -1962,7 +2106,7 @@
       `${totalOutputSheets} シートを圧縮・保存しています（重いPDFは数秒かかります）`,
       92
     );
-    await new Promise((r) => setTimeout(r, 0));
+    await yieldForExport();
     checkExportCancelled();
 
     const pdfBytes = await finalDoc.save({ useObjectStreams: true });
@@ -1991,6 +2135,17 @@
     });
   }
 
+  function buildOutputFilename() {
+    const now = new Date();
+    const yymmdd = `${String(now.getFullYear()).slice(-2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    const nUp = gridCols * gridRows;
+    const baseName = documents.length === 1
+      ? documents[0].name.replace(/\.pdf$/i, '')
+      : `merged_${documents.length}files`;
+    const prefix = nUp === 1 && documents.length > 1 ? '[結合]' : `[${nUp}-in-1]`;
+    return `${prefix}${baseName}_${yymmdd}.pdf`;
+  }
+
   async function generateNIn1Pdf() {
     if (documents.length === 0 || isExporting) return;
     setExportBusy(true);
@@ -1999,21 +2154,14 @@
       const blob = await createFinalPdfBlob();
       if (!blob) throw new Error('出力するページがありません。');
       const url = downloadUrls.create(blob);
-      const now = new Date();
-      const yymmdd = `${String(now.getFullYear()).slice(-2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-      const nUp = gridCols * gridRows;
-      const baseName = documents.length === 1
-        ? documents[0].name.replace(/\.pdf$/i, '')
-        : `merged_${documents.length}files`;
-      const prefix = nUp === 1 && documents.length > 1 ? '[結合]' : `[${nUp}-in-1]`;
-
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${prefix}${baseName}_${yymmdd}.pdf`;
+      a.download = buildOutputFilename();
       document.body.appendChild(a);
       a.click();
       a.remove();
       notify('PDFを書き出しました', 'success');
+      exportHistoryUI?.recordExport('export');
     } catch (err) {
       if (err && err.isCancel) {
         notify('PDFの書き出しを中止しました', 'info');
@@ -2030,25 +2178,42 @@
 
   async function generatePrintPdf() {
     if (documents.length === 0 || isExporting) return;
-    // Open tab synchronously inside user gesture so Safari/Firefox do not block it
-    const printWin = window.open('', '_blank');
     setExportBusy(true);
     startExportLoading('印刷用PDFを生成中...');
     try {
       const blob = await createFinalPdfBlob();
       if (!blob) throw new Error('出力するページがありません。');
+      const filename = buildOutputFilename();
       const url = URL.createObjectURL(blob);
+      exportHistoryUI?.clearPrintReady();
+      // 生成完了後に開くことで、元の画面で進捗を保ったまま処理し、バックグラウンド停止を避ける
+      const printWin = window.open(url, '_blank');
       if (printWin && !printWin.closed) {
-        printWin.location.href = url;
+        trackPrintBlobUrl(url);
+        notify('印刷用PDFを別タブで開きました', 'success');
+        exportHistoryUI?.recordExport('print');
       } else {
-        window.open(url, '_blank');
+        const recorded = exportHistoryUI?.recordExport('print', { deferSuggestion: true });
+        if (exportHistoryUI) {
+          exportHistoryUI.showPrintReady({
+            url,
+            filename,
+            pendingRegisterEntry: recorded?.entry || null,
+            onOpened: (openedUrl) => trackPrintBlobUrl(openedUrl),
+            onDownloaded: (dlUrl) => trackPrintBlobUrl(dlUrl, 60000),
+            onRelease: (relUrl) => {
+              if (printBlobTimers.has(relUrl)) releasePrintBlobUrl(relUrl);
+              else {
+                try { URL.revokeObjectURL(relUrl); } catch (_) { /* ignore */ }
+              }
+            }
+          });
+        } else {
+          trackPrintBlobUrl(url);
+        }
+        notify('印刷用PDFの準備ができました。「別タブで開く」から表示できます', 'info', 4500);
       }
-      setTimeout(() => URL.revokeObjectURL(url), 120000);
-      notify('印刷用PDFを別タブで開きました', 'success');
     } catch (err) {
-      if (printWin && !printWin.closed) {
-        try { printWin.close(); } catch (_) {}
-      }
       if (err && err.isCancel) {
         notify('印刷用PDFの生成を中止しました', 'info');
       } else {
@@ -2286,6 +2451,31 @@
     });
 
     loadPresets();
+    exportHistoryUI = window.N1PdfShared.createExportHistoryUI({
+      store: exportHistoryStore,
+      getCurrentSettings: layoutSettings,
+      isDefaultSettings: isDefaultLayoutSettings,
+      getPresets: readPresets,
+      onApplySettings: (settings, { rank }) => {
+        applyLayoutValues(settings, `${rank}の出力設定を復元しました`);
+      },
+      onSavePreset: (name, settings) => {
+        savePreset(name, settings);
+      },
+      formatSummary: formatLayoutSummary,
+      suggestName: suggestPresetName,
+      elements: {
+        quickSection: document.getElementById('recent-quick-section'),
+        quickList: document.getElementById('recent-quick-list'),
+        jumpBtn: document.getElementById('btn-jump-recent'),
+        historySection: document.getElementById('recent-history-section'),
+        popoverList: document.getElementById('recent-export-list'),
+        clearBtn: document.getElementById('btn-clear-recent'),
+        summarySection: document.getElementById('summary-recent-section'),
+        summaryList: document.getElementById('summary-recent-list'),
+        banner: document.getElementById('n1-suggestion-banner')
+      }
+    });
     presetSelect.addEventListener('change', (e) => {
       const val = e.target.value;
       if (val) { applyPreset(val); presetNameInput.value = val; btnDeletePreset.classList.remove('hidden'); }
@@ -2357,6 +2547,7 @@
       cacheRevision++;
       savedSourceKey = '';
       workspaceJournal.clear();
+      exportHistoryUI?.clearHistory();
       cacheStatusText = 'クリア済';
       if (summaryCache) summaryCache.textContent = 'クリア済';
     });
@@ -2364,7 +2555,11 @@
     window.addEventListener('pagehide', (event) => {
       if (cacheSaveTimer !== null) persistDocumentsToCache();
       downloadUrls.clear();
-      if (!event.persisted) clearPageCache();
+      if (!event.persisted) {
+        exportHistoryUI?.clearPrintReady();
+        clearPrintBlobUrls();
+        clearPageCache();
+      }
     });
 
     window.__N1_DEBUG__ = {
@@ -2393,6 +2588,7 @@
         selectedItemUids: Array.from(selectedItemUids),
         cacheStatusText
       }),
+      getExportHistory: () => exportHistoryStore.read(),
       createFinalPdfBlob
     };
 

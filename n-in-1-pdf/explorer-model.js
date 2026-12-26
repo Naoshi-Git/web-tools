@@ -1,5 +1,5 @@
 /**
- * N-in-1 PDF Explorer & Sheet Grouping Data Model (v3.4.1)
+ * N-in-1 PDF Explorer & Sheet Grouping Data Model (v3.4.2)
  * Pure, framework-free state helpers shared by the browser UI and Node unit tests.
  *
  * Design invariant:

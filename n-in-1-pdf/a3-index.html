@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="no-referrer">
-  <script src="../shared/t3-boot.js?v=3.4.1"></script>
+  <script src="../shared/t3-boot.js?v=3.4.2"></script>
   <title>A3拡大・見開きPDF — Web Tools</title>
   <link rel="icon" type="image/png" sizes="96x96" href="../shared/icons/icon-a3-96.png">
   <link rel="icon" type="image/svg+xml" sizes="any" href="../shared/icons/favicon-a3.svg">
@@ -20,21 +20,21 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta property="og:url" content="https://naoshi-git.github.io/web-tools/n-in-1-pdf/a3-index.html" />
   <meta property="og:type" content="website" />
-  <link rel="preload" as="fetch" href="../shared/apps.json?v=3.4.1" crossorigin>
+  <link rel="preload" as="fetch" href="../shared/apps.json?v=3.4.2" crossorigin>
 
   <!-- Fonts & Shared T3 UI -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="../shared/t3-ui.css?v=3.4.1">
-  <link rel="stylesheet" href="styles.css?v=3.4.1">
+  <link rel="stylesheet" href="../shared/t3-ui.css?v=3.4.2">
+  <link rel="stylesheet" href="styles.css?v=3.4.2">
 
   <!-- pdf.js & pdf-lib (deferred) -->
   <script defer crossorigin="anonymous" integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e" src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script defer crossorigin="anonymous" integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI" src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
-<body data-app-name="A3拡大・見開きPDF" data-app-version="3.4.1">
+<body data-app-name="A3拡大・見開きPDF" data-app-version="3.4.2">
   <!-- Loading Overlay -->
   <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
     <div class="loading-card">
@@ -131,6 +131,7 @@
             <button type="button" data-wheel-toggle aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="11" height="18" rx="5.5"/><path d="M8.5 7v3"/><path d="M16.5 7.5h6M19.5 4.5v6M16.5 17.5h6"/></svg></button>
             <button type="button" id="n1-cols" aria-pressed="false" aria-label="2 シートずつ並べる" title="2 シートずつ並べる"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="16" rx="1"/><rect x="13" y="4" width="8" height="16" rx="1"/></svg></button>
           </div>
+          <div id="n1-suggestion-banner" class="n1-suggestion-banner" role="region" aria-label="出力設定の提案" aria-live="polite" hidden></div>
           <div class="n1-dock" id="n1-dock" hidden>
             <div class="n1-bar" role="toolbar" aria-label="道具">
               <button type="button" class="n1-act" data-n1-tool="select" aria-pressed="true" aria-label="選ぶ" title="選ぶ (V)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 3 7.5 18 2.4-7.6 7.6-2.4Z"/></svg></button>
@@ -235,6 +236,13 @@
                   <span>PDF・キャッシュをクリア</span>
                 </button>
               </div>
+              <div id="summary-recent-section" class="n1-drawer-section n1-summary-recent-section" hidden>
+                <div class="n1-drawer-section-head">
+                  <span>直近の出力設定</span>
+                  <span class="n1-summary-recent-hint">自動キャッシュ</span>
+                </div>
+                <div id="summary-recent-list" class="n1-recent-list n1-recent-list-compact" role="list" aria-label="直近の出力設定"></div>
+              </div>
             </div>
           </div>
         </aside>
@@ -255,6 +263,14 @@
     </div>
 
     <div class="t3-popover-body">
+      <div id="recent-quick-section" class="t3-pop-section n1-recent-quick-section" hidden>
+        <div class="t3-pop-section-label">
+          <span>直近の出力設定</span>
+          <button type="button" id="btn-jump-recent" class="n1-recent-jump-btn">一覧・登録</button>
+        </div>
+        <div id="recent-quick-list" class="n1-recent-quick-list"></div>
+      </div>
+
       <!-- Section 1: Orientation -->
       <div class="t3-pop-section">
         <div class="t3-pop-section-label">
@@ -359,6 +375,16 @@
         </div>
       </div>
 
+      <!-- Section 4a: Recent Export Settings -->
+      <div id="recent-history-section" class="t3-pop-section">
+        <div class="t3-pop-section-label">
+          <span>直近の出力設定</span>
+          <button type="button" class="t3-help-btn" data-t3-help-title="直近の出力設定（自動記録）" data-t3-help="PDFの書き出し・印刷に成功した確定設定を最大6件まで自動で記憶します。直前・前々回の設定をワンクリックで復元でき、よく使う設定はそのまま保存プリセットへ登録できます。" aria-label="直近の出力設定の説明">?</button>
+          <button type="button" id="btn-clear-recent" class="n1-recent-clear-btn hidden">履歴クリア</button>
+        </div>
+        <div id="recent-export-list" class="n1-recent-list" role="list" aria-label="直近の出力設定"></div>
+      </div>
+
       <!-- Section 4: Presets -->
       <div class="t3-pop-section">
         <div class="t3-pop-section-label">
@@ -424,12 +450,12 @@
     </div>
   </template>
 
-  <script defer src="../shared/t3-ui.js?v=3.4.1"></script>
-  <script defer src="../shared/viewport.js?v=3.4.1"></script>
-  <script defer src="pdf-shared.js?v=3.4.1"></script>
-  <script defer src="viewer.js?v=3.4.1"></script>
-  <script defer src="explorer-model.js?v=3.4.1"></script>
-  <script defer src="explorer-ui.js?v=3.4.1"></script>
-  <script defer src="a3-script.js?v=3.4.1"></script>
+  <script defer src="../shared/t3-ui.js?v=3.4.2"></script>
+  <script defer src="../shared/viewport.js?v=3.4.2"></script>
+  <script defer src="pdf-shared.js?v=3.4.2"></script>
+  <script defer src="viewer.js?v=3.4.2"></script>
+  <script defer src="explorer-model.js?v=3.4.2"></script>
+  <script defer src="explorer-ui.js?v=3.4.2"></script>
+  <script defer src="a3-script.js?v=3.4.2"></script>
 </body>
 </html>
