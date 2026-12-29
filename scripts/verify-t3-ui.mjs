@@ -21,7 +21,25 @@ for (const app of appsData.apps || []) if (app.version !== version) fail(`apps.j
 if (!js.includes(`const SUITE_VERSION = '${version}'`)) fail(`shared/t3-ui.js SUITE_VERSION != ${version}`);
 if (!css.includes(`v${version}`)) fail(`shared/t3-ui.css has no versioned imports for ${version}`);
 
-const htmlFiles = ['index.html', ...walk(path.join(root, 'n-in-1-pdf')).filter((f) => f.endsWith('.html')).map((f) => path.relative(root, f)), 'pdf-editor/index.html', 'tiff-annotator/index.html'];
+const drawer960HtmlFiles = ['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'pdf-editor/index.html'];
+const drawer720HtmlFiles = ['tiff-annotator/index.html'];
+const subAppHtmlFiles = ['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'n-in-1-pdf/guide.html', 'pdf-editor/index.html', 'tiff-annotator/index.html'];
+const expectedHtmlFiles = ['index.html', ...subAppHtmlFiles];
+const expectedHtmlSet = new Set(expectedHtmlFiles);
+
+const htmlFiles = walk(root)
+  .filter((f) => f.endsWith('.html'))
+  .map((f) => toPosix(path.relative(root, f)))
+  .sort();
+const discoveredHtmlSet = new Set(htmlFiles);
+for (const rel of expectedHtmlFiles) {
+  if (!discoveredHtmlSet.has(rel)) fail(`Expected HTML file missing: ${rel}`);
+}
+for (const rel of htmlFiles) {
+  if (!expectedHtmlSet.has(rel)) {
+    fail(`Unregistered HTML file discovered by walk(root): ${rel} (register drawer/boot contract in scripts/verify-t3-ui.mjs)`);
+  }
+}
 for (const rel of htmlFiles) {
   const text = read(rel);
   const appVersion = text.match(/data-app-version="([^"]+)"/);
@@ -44,11 +62,11 @@ for (const rel of htmlFiles) {
   if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html'].includes(rel)) {
     if (!text.includes(`src="pdf-shared.js?v=${version}"`)) fail(`${rel} missing versioned pdf-shared.js`);
   }
-  if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'pdf-editor/index.html'].includes(rel) &&
+  if (drawer960HtmlFiles.includes(rel) &&
       !text.includes('<html lang="ja" data-t3-drawer-collapse-below="960">')) fail(`${rel} missing 960px drawer contract`);
-  if (rel === 'tiff-annotator/index.html' &&
+  if (drawer720HtmlFiles.includes(rel) &&
       !text.includes('<html lang="ja" data-t3-drawer-collapse-below="720"')) fail(`${rel} missing 720px drawer contract`);
-  if (['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'n-in-1-pdf/guide.html', 'pdf-editor/index.html', 'tiff-annotator/index.html'].includes(rel)) {
+  if (subAppHtmlFiles.includes(rel)) {
     if (!text.includes('src="../shared/t3-boot.js')) fail(`${rel} missing shared t3-boot.js`);
     if (!/data-t3-sidebar[^>]*data-t3-preload-fallback="true"/.test(text)) fail(`${rel} sidebar missing preload fallback opt-in`);
   }
@@ -72,7 +90,7 @@ for (const rel of htmlFiles) {
   for (const match of text.matchAll(/<script[^>]+src=["']([^"']+)["']/g)) {
     const raw = match[1].split(/[?#]/)[0];
     if (/^(?:https?:)?\/\//.test(raw)) continue;
-    const resolvedRel = path.relative(root, path.resolve(root, path.dirname(rel), raw));
+    const resolvedRel = toPosix(path.relative(root, path.resolve(root, path.dirname(rel), raw)));
     pageScripts.push(resolvedRel);
     if (!htmlsByScript.has(resolvedRel)) htmlsByScript.set(resolvedRel, []);
     htmlsByScript.get(resolvedRel).push(rel);
@@ -80,25 +98,34 @@ for (const rel of htmlFiles) {
   scriptsByHtml.set(rel, pageScripts);
 }
 for (const issue of idIssues) fail(issue);
-const jsFiles = walk(root).filter((f) => f.endsWith('.js') && !f.includes(`${path.sep}node_modules${path.sep}`) && !f.includes(`${path.sep}.git${path.sep}`));
+const jsFiles = walk(root)
+  .filter((f) => f.endsWith('.js') && !f.includes(`${path.sep}node_modules${path.sep}`) && !f.includes(`${path.sep}.git${path.sep}`))
+  .sort();
+const jsEntries = jsFiles.map((file) => ({
+  relFile: toPosix(path.relative(root, file)),
+  text: fs.readFileSync(file, 'utf8')
+}));
+const syntaxCheckStart = performance.now();
+for (const { relFile, text } of jsEntries) {
+  try {
+    new vm.Script(text, { filename: relFile });
+  } catch (error) {
+    fail(`${relFile} syntax error: ${error.message}`);
+  }
+}
+const jsSyntaxElapsedMs = performance.now() - syntaxCheckStart;
+
 const generatedByScript = new Map();
-for (const file of jsFiles) {
-  const relFile = path.relative(root, file);
-  const text = fs.readFileSync(file, 'utf8');
+for (const { relFile, text } of jsEntries) {
   const gen = new Set();
   for (const match of text.matchAll(/\bid\s*=\s*['"]([A-Za-z0-9_-]+)['"]/g)) gen.add(match[1]);
   for (const match of text.matchAll(/\.id\s*=\s*['"]([A-Za-z0-9_-]+)['"]/g)) gen.add(match[1]);
   generatedByScript.set(relFile, gen);
 }
-for (const file of jsFiles) {
-  const relFile = path.relative(root, file);
-  const text = fs.readFileSync(file, 'utf8');
+for (const { relFile, text } of jsEntries) {
   const appVersionMatch = text.match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
   if (appVersionMatch && appVersionMatch[1] !== version) fail(`${relFile} APP_VERSION ${appVersionMatch[1]} != ${version}`);
-  const headerVersionMatch = text.match(/^\/\*[^\n]*\bv(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/m);
-  if (headerVersionMatch && headerVersionMatch[1] !== version) {
-    fail(`${relFile} header version ${headerVersionMatch[1]} != ${version}`);
-  }
+  checkHeaderCommentVersions(relFile, text);
   checkLocalQueryVersions(relFile, text);
   const hostPages = htmlsByScript.get(relFile) || [];
   if (hostPages.length === 0) {
@@ -117,11 +144,10 @@ for (const file of jsFiles) {
     if (!allowedIds.has(id)) fail(`${relFile} getElementById("${id}") has no HTML or generated id on pages [${hostPages.join(', ')}]`);
   }
 }
-for (const file of walk(root).filter((f) => f.endsWith('.css'))) {
-  const relFile = path.relative(root, file);
+for (const file of walk(root).filter((f) => f.endsWith('.css')).sort()) {
+  const relFile = toPosix(path.relative(root, file));
   const text = fs.readFileSync(file, 'utf8');
-  const headerVersionMatch = text.match(/^\/\*[^\n]*\bv(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/m);
-  if (headerVersionMatch && headerVersionMatch[1] !== version) fail(`${relFile} header version ${headerVersionMatch[1]} != ${version}`);
+  checkHeaderCommentVersions(relFile, text);
   checkLocalQueryVersions(relFile, text);
 }
 
@@ -204,18 +230,100 @@ for (const rel of htmlFiles) {
   }
 }
 
+console.log(`JS syntax check: ${jsEntries.length} Classic .js files (${jsSyntaxElapsedMs.toFixed(1)} ms)`);
 if (failures.length) {
   console.error(`T3 contract verification failed (${failures.length}):`);
   for (const message of failures) console.error(`- ${message}`);
   process.exit(1);
 }
-console.log(`T3 contract verification PASS (${version}; ${htmlFiles.length} HTML files; 21 private classes)`);
+console.log(`T3 contract verification PASS (${version}; ${htmlFiles.length} HTML files; ${jsEntries.length} JS files; 21 private classes)`);
 
+function toPosix(relPath) {
+  return relPath.split(path.sep).join('/');
+}
 function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name);
     return entry.isDirectory() ? (entry.name === '.git' || entry.name === 'node_modules' ? [] : walk(file)) : [file];
   });
+}
+function findHeaderCommentSpans(text, maxHeaderLines = 15) {
+  const spans = [];
+  let pos = 0;
+  let line = 1;
+  let inLeading = true;
+  const countLines = (s) => {
+    let n = 0;
+    for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) === 10) n++;
+    return n;
+  };
+  while (pos < text.length) {
+    if (inLeading) {
+      while (pos < text.length && /\s/.test(text[pos])) {
+        if (text.charCodeAt(pos) === 10) line++;
+        pos++;
+      }
+      if (pos >= text.length) break;
+      if (text.startsWith('/*', pos)) {
+        const close = text.indexOf('*/', pos + 2);
+        if (close === -1) break;
+        const end = close + 2;
+        spans.push({ start: pos, end, line });
+        line += countLines(text.slice(pos, end));
+        pos = end;
+        continue;
+      }
+      if (text.startsWith('//', pos)) {
+        const nl = text.indexOf('\n', pos + 2);
+        const end = nl === -1 ? text.length : nl;
+        spans.push({ start: pos, end, line });
+        pos = end;
+        continue;
+      }
+      inLeading = false;
+    }
+    if (line > maxHeaderLines) break;
+    let cur = pos;
+    while (cur < text.length && (text[cur] === ' ' || text[cur] === '\t')) cur++;
+    if (cur >= text.length) break;
+    if (text[cur] === '\n' || text[cur] === '\r') {
+      cur += text[cur] === '\r' && text[cur + 1] === '\n' ? 2 : 1;
+      line++;
+      pos = cur;
+      continue;
+    }
+    if (text.startsWith('/*', cur)) {
+      const close = text.indexOf('*/', cur + 2);
+      if (close === -1) break;
+      const end = close + 2;
+      spans.push({ start: cur, end, line });
+      line += countLines(text.slice(cur, end));
+      pos = end;
+      continue;
+    }
+    if (text.startsWith('//', cur)) {
+      const nl = text.indexOf('\n', cur + 2);
+      const end = nl === -1 ? text.length : nl;
+      spans.push({ start: cur, end, line });
+      pos = end;
+      continue;
+    }
+    const nl = text.indexOf('\n', cur);
+    if (nl === -1) break;
+    pos = nl + 1;
+    line++;
+  }
+  return spans;
+}
+function checkHeaderCommentVersions(filePath, text) {
+  for (const span of findHeaderCommentSpans(text, 15)) {
+    const comment = text.slice(span.start, span.end);
+    for (const match of comment.matchAll(/\bv(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/g)) {
+      if (match[1] !== version) {
+        fail(`${filePath} header version ${match[1]} != ${version} (line ${span.line})`);
+      }
+    }
+  }
 }
 function checkLocalQueryVersions(filePath, text) {
   for (const match of text.matchAll(/(['"`(\s])([^'"`()\s]+?)\?v=([^'"`)\s]+)/g)) {
