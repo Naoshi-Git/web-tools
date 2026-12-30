@@ -1,10 +1,10 @@
-/* Make 10 Exact Rational Solver v3.5.3
+/* Make 10 Exact Rational Solver v3.5.4
  * Classic JS IIFE — works in browser (window.Make10Solver) and Node (module.exports).
  */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.3';
+  const APP_VERSION = '3.5.4';
 
   const DEFAULT_RULES = Object.freeze({
     concat: 'none', // 'none' | 'adjacent' | 'free'
