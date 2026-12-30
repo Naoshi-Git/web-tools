@@ -105,9 +105,11 @@
 | `miniapps/miniapps.css` | Mini Apps 入口ページの `@layer app` スタイル |
 | `miniapps/make10/index.html` | Make 10 ナンバープレート数式パズルの画面定義（`data-t3-sidebar-collapse-below="1120"`） |
 | `miniapps/make10/solver.js` | 厳密有理数（BigInt）・完全有限探索エンジン、段階判定、代表解ランキング、実探索イベント、ランダム問題生成 |
-| `miniapps/make10/app.js` | 画面制御、任意表示の信号機、実探索ログ再生、全解展開、設定永続化（入力履歴は非保存） |
-| `miniapps/make10/style.css` | Make 10 固有の `@layer app` スタイル（ナンバープレート風入力、iOS Safari ズーム・タップ・safe-area 配慮） |
+| `miniapps/make10/play.js` | DOM 非依存のブロック合体式自力解答エンジンおよび端末内履歴管理ヘルパー（`Make10Play`） |
+| `miniapps/make10/app.js` | 画面制御、ブロック盤面操作、任意表示の信号機・ヒント、実探索ログ再生、全解展開、設定・端末内履歴永続化 |
+| `miniapps/make10/style.css` | Make 10 固有の `@layer app` スタイル（ナンバープレート風入力、ブロック盤面、履歴、iOS Safari ズーム・タップ・safe-area 配慮） |
 | `tests/make10-solver.test.mjs` | Make 10 ソルバー単体テスト（Node `node:test`） |
+| `tests/make10-play.test.mjs` | Make 10 ブロック合体・履歴ヘルパー単体テスト（Node `node:test`） |
 
 ## 検証・バージョン管理・Git / CI 運用
 
