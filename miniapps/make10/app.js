@@ -1,8 +1,8 @@
-/* Make 10 Mini App UI Controller v3.5.0 */
+/* Make 10 Mini App UI Controller v3.5.1 */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.0';
+  const APP_VERSION = '3.5.1';
   const SETTINGS_KEY = 'make10:settings:v1';
   const PAGE_SIZE = 50;
   const PLAYBACK_STEP_MS = 38;
@@ -16,12 +16,12 @@
 
   const DEFAULT_SETTINGS = {
     concat: 'adjacent',
+    squareMode: 'consume2', // 'off' | 'consume2' | 'free'
     allowSqrt: true,
-    allowSquare: true,
     showSignal: false,
     instantReveal: false,
     randomDigits: 4,
-    randomIncludeUnsolvable: false
+    randomDifficulty: 'normal' // 'easy' | 'normal' | 'hard' | 'any'
   };
 
   function loadSettings() {
@@ -29,14 +29,26 @@
       const raw = global.localStorage.getItem(SETTINGS_KEY);
       if (!raw) return Object.assign({}, DEFAULT_SETTINGS);
       const parsed = JSON.parse(raw);
+      let squareMode = DEFAULT_SETTINGS.squareMode;
+      if (parsed.squareMode === 'off' || parsed.squareMode === 'consume2' || parsed.squareMode === 'free') {
+        squareMode = parsed.squareMode;
+      } else if (typeof parsed.allowSquare === 'boolean') {
+        squareMode = parsed.allowSquare ? 'free' : 'off';
+      }
+      let randomDifficulty = DEFAULT_SETTINGS.randomDifficulty;
+      if (['easy', 'normal', 'hard', 'any'].includes(parsed.randomDifficulty)) {
+        randomDifficulty = parsed.randomDifficulty;
+      } else if (parsed.randomIncludeUnsolvable === true) {
+        randomDifficulty = 'any';
+      }
       return {
         concat: ['none', 'adjacent', 'free'].includes(parsed.concat) ? parsed.concat : 'adjacent',
+        squareMode,
         allowSqrt: parsed.allowSqrt !== false,
-        allowSquare: parsed.allowSquare !== false,
         showSignal: parsed.showSignal === true,
         instantReveal: parsed.instantReveal === true,
         randomDigits: [2, 3, 4].includes(Number(parsed.randomDigits)) ? Number(parsed.randomDigits) : 4,
-        randomIncludeUnsolvable: parsed.randomIncludeUnsolvable === true
+        randomDifficulty
       };
     } catch (_) {
       return Object.assign({}, DEFAULT_SETTINGS);
@@ -55,7 +67,7 @@
     return Solver.normalizeRules({
       concat: settings.concat,
       allowSqrt: settings.allowSqrt,
-      allowSquare: settings.allowSquare
+      squareMode: settings.squareMode
     });
   }
 
@@ -67,6 +79,7 @@
   const el = {
     plate: document.getElementById('m10Plate'),
     input: document.getElementById('m10DigitInput'),
+    roulette: document.getElementById('m10Roulette'),
     clearBtn: document.getElementById('m10ClearBtn'),
     feedback: document.getElementById('m10InputFeedback'),
     signalWrap: document.getElementById('m10SignalWrap'),
@@ -75,9 +88,9 @@
     lampYellow: document.getElementById('m10LampYellow'),
     lampRed: document.getElementById('m10LampRed'),
     signalLegend: document.getElementById('m10SignalLegend'),
-    signalLegendStatus: document.getElementById('m10SignalLegendStatus'),
     solveBtn: document.getElementById('m10SolveBtn'),
     randomBtn: document.getElementById('m10RandomBtn'),
+    randomBtnLabel: document.getElementById('m10RandomBtnLabel'),
     terminal: document.getElementById('m10Terminal'),
     termDot: document.getElementById('m10TermDot'),
     termTitle: document.getElementById('m10TermTitle'),
@@ -96,6 +109,7 @@
     nextAfterUnsolvedBtn: document.getElementById('m10NextAfterUnsolvedBtn'),
     allWrap: document.getElementById('m10AllWrap'),
     allToggleBtn: document.getElementById('m10AllToggleBtn'),
+    allToggleLabel: document.getElementById('m10AllToggleLabel'),
     allCancelBtn: document.getElementById('m10AllCancelBtn'),
     allPanel: document.getElementById('m10AllPanel'),
     allSummary: document.getElementById('m10AllSummary'),
@@ -103,17 +117,15 @@
     allMoreWrap: document.getElementById('m10AllMoreWrap'),
     allMoreBtn: document.getElementById('m10AllMoreBtn'),
     settingsBtn: document.getElementById('m10SettingsBtn'),
-    settingsPopover: document.getElementById('make10SettingsPopover'),
     concatSeg: document.getElementById('m10ConcatSeg'),
+    squareSeg: document.getElementById('m10SquareSeg'),
     sqrtToggle: document.getElementById('m10SqrtToggle'),
-    squareToggle: document.getElementById('m10SquareToggle'),
     signalToggle: document.getElementById('m10SignalToggle'),
     instantToggle: document.getElementById('m10InstantToggle'),
     randDigitsSeg: document.getElementById('m10RandDigitsSeg'),
-    randUnsolvableToggle: document.getElementById('m10RandUnsolvableToggle'),
+    randDiffSeg: document.getElementById('m10RandDiffSeg'),
     helpBtn: document.getElementById('m10HelpBtn'),
-    helpModal: document.getElementById('make10HelpModal'),
-    scrollArea: document.getElementById('t3-main-content')
+    helpModal: document.getElementById('make10HelpModal')
   };
 
   // State
@@ -128,21 +140,22 @@
     playbackTimer: null,
     playbackQueue: [],
     playbackDoneCb: null,
+    rouletteTimer: null,
+    rouletteSeq: 0,
     signalCache: new Map(),
     signalTimer: null,
-    signalState: 'idle', // idle | pending | green | yellow | red | error
+    signalState: 'idle',
     signalStage: null,
-    currentResult: null, // result from solveAsync (representative or all)
+    currentResult: null,
     renderedCount: 0,
     allOpen: false,
     termCollapsed: false,
     helpTrigger: null,
-    lastSolveCacheHit: false,
-    lastSolveTrace: null // { digits, rulesKey, events, result }
+    lastSolveTrace: null
   };
 
   function rulesCacheKey(rules) {
-    return `${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.allowSquare ? 1 : 0}`;
+    return `${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}`;
   }
 
   function formatMs(ms) {
@@ -155,7 +168,18 @@
   function stageBadgeText(stage, rules) {
     if (!stage) return '解なし';
     const label = Solver.getStageLabel ? Solver.getStageLabel(stage, rules) : stage;
-    return `${stage} ${label}`;
+    return stage === 'L1' ? label : `${stage} ${label}`;
+  }
+
+  function stopRoulette() {
+    state.rouletteSeq += 1;
+    if (state.rouletteTimer != null) {
+      global.clearTimeout(state.rouletteTimer);
+      state.rouletteTimer = null;
+    }
+    el.plate.classList.remove('is-spinning');
+    el.roulette.hidden = true;
+    el.roulette.textContent = '';
   }
 
   function clearPlayback() {
@@ -169,6 +193,7 @@
 
   function cancelActiveRuns() {
     state.activeRunId += 1;
+    stopRoulette();
     if (state.activeAbort) {
       state.activeAbort.abort();
       state.activeAbort = null;
@@ -189,16 +214,15 @@
     state.renderedCount = 0;
     state.allOpen = false;
     state.termCollapsed = false;
-    state.lastSolveCacheHit = false;
 
     el.terminal.hidden = true;
     el.termLines.textContent = '';
     el.termMeta.textContent = '';
+    el.termTitle.textContent = 'log';
     el.termDot.className = 'm10-term-dot';
     el.skipBtn.hidden = true;
     el.termToggleBtn.hidden = true;
     el.termToggleBtn.setAttribute('aria-expanded', 'true');
-    el.termToggleBtn.textContent = '閉じる';
     el.termBody.hidden = false;
 
     el.result.hidden = true;
@@ -215,7 +239,7 @@
     el.allWrap.hidden = true;
     el.allToggleBtn.hidden = false;
     el.allToggleBtn.disabled = false;
-    el.allToggleBtn.textContent = 'すべての解を見る';
+    el.allToggleLabel.textContent = '全解';
     el.allToggleBtn.setAttribute('aria-expanded', 'false');
     el.allCancelBtn.hidden = true;
     el.allPanel.hidden = true;
@@ -233,28 +257,19 @@
     el.lampRed.classList.toggle('is-on', status === 'red');
     el.signalBtn.classList.toggle('is-pending', status === 'pending');
 
-    let aria = '解ける段階の信号（未判定）';
-    let legendNote = '未判定（2〜4桁を入力してください）';
-    if (status === 'pending') {
-      aria = '解ける段階を判定中';
-      legendNote = '現在の状態: 判定中';
-    } else if (status === 'green') {
-      aria = '緑: 四則演算だけで解けます';
-      legendNote = '現在の状態: 緑（L1 四則のみ）';
-    } else if (status === 'yellow') {
-      const rules = getRules(state.settings);
-      const stLabel = stage ? stageBadgeText(stage, rules) : '拡張ルール';
-      aria = `黄: 拡張ルール（${stLabel}）で解けます`;
-      legendNote = `現在の状態: 黄（${stLabel}）`;
-    } else if (status === 'red') {
-      aria = '赤: 現在のルールを全探索して解なし';
-      legendNote = '現在の状態: 赤（許可範囲で解なし）';
-    } else if (status === 'error') {
-      aria = '判定エラー（解なしとは未確定）';
-      legendNote = '現在の状態: 判定エラー';
-    }
+    el.signalLegend.querySelectorAll('.m10-legend-row').forEach((row) => {
+      row.classList.toggle('is-current', row.getAttribute('data-legend-lamp') === status);
+    });
+
+    let aria = '信号（未判定）';
+    if (status === 'pending') aria = '判定中';
+    else if (status === 'green') aria = '緑: 四則で解ける';
+    else if (status === 'yellow') {
+      const stLabel = stage ? stageBadgeText(stage, getRules(state.settings)) : '拡張';
+      aria = `黄: ${stLabel}`;
+    } else if (status === 'red') aria = '赤: 解なし';
+    else if (status === 'error') aria = '判定エラー';
     el.signalBtn.setAttribute('aria-label', aria);
-    el.signalLegendStatus.textContent = legendNote;
   }
 
   function closeSignalLegend() {
@@ -312,8 +327,7 @@
 
   function updateInputUI(rawValue) {
     const raw = typeof rawValue === 'string' ? rawValue : el.input.value;
-    const hasText = raw.length > 0;
-    el.clearBtn.hidden = !hasText;
+    el.clearBtn.hidden = raw.length === 0;
 
     const norm = Solver.normalizeInput(raw);
     state.normalized = norm;
@@ -323,13 +337,11 @@
     let isInvalid = false;
     if (!norm.ok) {
       if (norm.reason === 'invalid_chars') {
-        feedbackMsg = '数字（0〜9）と区切り記号（空白・ハイフン）のみ入力できます。';
+        feedbackMsg = '数字のみ入力できます';
         isInvalid = true;
       } else if (norm.reason === 'too_long') {
-        feedbackMsg = `現在${norm.digits.length}桁です。2〜4桁で入力してください。`;
+        feedbackMsg = '2〜4桁';
         isInvalid = true;
-      } else if (norm.reason === 'too_short') {
-        feedbackMsg = '2〜4桁で入力してください。';
       }
     }
 
@@ -342,7 +354,7 @@
       el.feedback.hidden = true;
     }
 
-    el.randomBtn.textContent = state.quizMode ? '次の問題' : 'ランダム';
+    el.randomBtnLabel.textContent = state.quizMode ? '次へ' : 'ランダム';
   }
 
   function handleInputChange() {
@@ -353,25 +365,25 @@
     scheduleSignalCheck();
   }
 
+  function setRadioUI(container, attrName, value) {
+    if (!container) return;
+    container.querySelectorAll('[role="radio"]').forEach((btn) => {
+      const active = btn.getAttribute(attrName) === String(value);
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', String(active));
+      btn.setAttribute('tabindex', active ? '0' : '-1');
+    });
+  }
+
   function syncSettingsControls() {
     const s = state.settings;
-    el.concatSeg.querySelectorAll('[role="radio"]').forEach((btn) => {
-      const active = btn.getAttribute('data-concat') === s.concat;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-checked', String(active));
-      btn.setAttribute('tabindex', active ? '0' : '-1');
-    });
+    setRadioUI(el.concatSeg, 'data-concat', s.concat);
+    setRadioUI(el.squareSeg, 'data-sq', s.squareMode);
     el.sqrtToggle.checked = s.allowSqrt;
-    el.squareToggle.checked = s.allowSquare;
     el.signalToggle.checked = s.showSignal;
     el.instantToggle.checked = s.instantReveal;
-    el.randDigitsSeg.querySelectorAll('[role="radio"]').forEach((btn) => {
-      const active = Number(btn.getAttribute('data-digits')) === s.randomDigits;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-checked', String(active));
-      btn.setAttribute('tabindex', active ? '0' : '-1');
-    });
-    el.randUnsolvableToggle.checked = s.randomIncludeUnsolvable;
+    setRadioUI(el.randDigitsSeg, 'data-digits', s.randomDigits);
+    setRadioUI(el.randDiffSeg, 'data-diff', s.randomDifficulty);
   }
 
   function applySettingsChange(patch, opts) {
@@ -394,15 +406,10 @@
   function appendTermLine(entry) {
     const li = document.createElement('li');
     li.className = 'm10-term-line';
-    if (entry.kind === 'stage') {
-      li.classList.add('is-stage');
-    } else if (entry.kind === 'hit') {
-      li.classList.add('is-hit');
-    } else if (entry.kind === 'miss') {
-      li.classList.add('is-miss');
-    } else {
-      li.classList.add('is-expr');
-    }
+    if (entry.kind === 'stage') li.classList.add('is-stage');
+    else if (entry.kind === 'hit') li.classList.add('is-hit');
+    else if (entry.kind === 'miss') li.classList.add('is-miss');
+    else li.classList.add('is-expr');
 
     const tag = document.createElement('span');
     tag.className = 'm10-term-tag';
@@ -424,16 +431,14 @@
   function buildPlaybackEntries(events, rules, isCached) {
     const entries = [];
     const sampleEvents = [];
-    const stageMap = new Map();
-
     for (let i = 0; i < events.length; i += 1) {
       const ev = events[i];
       if (ev.type === 'stage_start') {
         const label = ev.label || (Solver.getStageLabel ? Solver.getStageLabel(ev.stage, rules) : ev.stage);
-        entries.push({ kind: 'stage', tag: ev.stage, text: `${label}を探索${isCached ? '（キャッシュ済）' : ''}` });
+        entries.push({ kind: 'stage', tag: ev.stage, text: isCached ? `${label} (cache)` : label });
       } else if (ev.type === 'eval_sample') {
         if (ev.isHit) {
-          entries.push({ kind: 'hit', tag: '一致', text: `${ev.expr} = ${ev.valueText}` });
+          entries.push({ kind: 'hit', tag: 'OK', text: `${ev.expr} = ${ev.valueText}` });
         } else {
           sampleEvents.push(ev);
           if (sampleEvents.length <= MAX_PLAYBACK_LINES) {
@@ -441,12 +446,11 @@
           }
         }
       } else if (ev.type === 'stage_complete') {
-        stageMap.set(ev.stage, ev);
         if (!ev.solved) {
           entries.push({
             kind: 'miss',
             tag: ev.stage,
-            text: `解なし（評価 ${ev.evaluatedOps} 件 / ${formatMs(ev.elapsedMs)}）`
+            text: `0 (${ev.evaluatedOps.toLocaleString()} ops · ${formatMs(ev.elapsedMs)})`
           });
         }
       }
@@ -490,25 +494,13 @@
       el.stageBadge.textContent = '解なし';
       el.stageBadge.className = 't3-badge m10-stage-badge is-none';
       el.exprMain.classList.add('is-unsolved');
-      el.exprMain.textContent = '現在のルールでは解なし';
-
-      const disabledHints = [];
-      if (rules.concat === 'none') disabledHints.push('連結');
-      else if (rules.concat === 'adjacent') disabledHints.push('自由連結');
-      if (!rules.allowSqrt) disabledHints.push('√');
-      if (!rules.allowSquare) disabledHints.push('二乗');
-      if (disabledHints.length > 0) {
-        el.resultNote.textContent = `未許可: ${disabledHints.join('・')}`;
-        el.resultNote.hidden = false;
-      }
-
+      el.exprMain.textContent = '解なし';
       el.unsolvedActions.hidden = false;
     }
 
     if (state.settings.showSignal) {
       if (result.solved) {
-        const sig = result.shallowestStage === 'L1' ? 'green' : 'yellow';
-        setSignalVisual(sig, result.shallowestStage);
+        setSignalVisual(result.shallowestStage === 'L1' ? 'green' : 'yellow', result.shallowestStage);
       } else {
         setSignalVisual('red', null);
       }
@@ -516,17 +508,12 @@
   }
 
   function updateAllSolutionsButtonText(result) {
-    if (state.allOpen) {
-      el.allToggleBtn.textContent = 'すべての解を閉じる';
-      el.allToggleBtn.setAttribute('aria-expanded', 'true');
-      return;
-    }
+    el.allToggleBtn.setAttribute('aria-expanded', String(state.allOpen));
     if (result && result.allStagesEnumerated) {
-      el.allToggleBtn.textContent = `すべての解を見る（${result.totalSolutions}件）`;
+      el.allToggleLabel.textContent = `全解 (${result.totalSolutions})`;
     } else {
-      el.allToggleBtn.textContent = 'すべての解を見る';
+      el.allToggleLabel.textContent = '全解';
     }
-    el.allToggleBtn.setAttribute('aria-expanded', 'false');
   }
 
   function renderAllSolutionsPanel(result, rules, resetPaging) {
@@ -541,7 +528,7 @@
     const stageOrder = ['L1', 'L2', 'L3'];
     const slice = result.allSolutions.slice(0, shown);
 
-    el.allSummary.textContent = `表示中 ${shown} / 全 ${total} 件（許可済み全段階・最浅優先・可換/結合と同値数字ラベルの重複除去）`;
+    el.allSummary.textContent = shown < total ? `${shown} / ${total}` : `${total} 件`;
     el.allGroups.textContent = '';
 
     for (let sIdx = 0; sIdx < stageOrder.length; sIdx += 1) {
@@ -558,7 +545,7 @@
       const headTitle = document.createElement('span');
       headTitle.textContent = stageBadgeText(st, rules);
       const headCount = document.createElement('span');
-      headCount.textContent = items.length === stageTotal ? `${stageTotal}件` : `${items.length} / ${stageTotal}件`;
+      headCount.textContent = items.length === stageTotal ? `${stageTotal}` : `${items.length}/${stageTotal}`;
       head.appendChild(headTitle);
       head.appendChild(headCount);
 
@@ -578,8 +565,7 @@
 
     if (shown < total) {
       el.allMoreWrap.hidden = false;
-      const remain = total - shown;
-      el.allMoreBtn.textContent = `さらに表示（残り ${remain} 件）`;
+      el.allMoreBtn.textContent = `+${total - shown}`;
     } else {
       el.allMoreWrap.hidden = true;
     }
@@ -589,8 +575,8 @@
     el.skipBtn.hidden = true;
     el.termToggleBtn.hidden = false;
     el.termDot.className = `m10-term-dot ${result.solved ? 'is-solved' : 'is-unsolved'}`;
-    el.termTitle.textContent = isCached ? '探索記録（キャッシュ済）' : '探索完了';
-    const opsText = typeof result.totalEvaluatedOps === 'number' ? `評価 ${result.totalEvaluatedOps} 件` : '';
+    el.termTitle.textContent = isCached ? 'cache' : 'done';
+    const opsText = typeof result.totalEvaluatedOps === 'number' ? `${result.totalEvaluatedOps.toLocaleString()} ops` : '';
     el.termMeta.textContent = [opsText, formatMs(result.elapsedMs)].filter(Boolean).join(' · ');
 
     renderResultCard(result, rules);
@@ -611,9 +597,7 @@
     el.termLines.textContent = '';
 
     if (instant || prefersReducedMotion() || entries.length === 0) {
-      for (let i = 0; i < entries.length; i += 1) {
-        appendTermLine(entries[i]);
-      }
+      for (let i = 0; i < entries.length; i += 1) appendTermLine(entries[i]);
       onDone();
       return;
     }
@@ -638,12 +622,10 @@
   async function handleSolveClick() {
     if (!state.normalized.ok) return;
 
-    // Close iOS keyboard explicitly before revealing terminal & result
     el.input.blur();
     closeSignalLegend();
 
     const digits = state.normalized.digits;
-    // Reflect normalized text (e.g. 98-86 -> 9886) with no automatic hyphen
     if (el.input.value !== digits) {
       el.input.value = digits;
     }
@@ -660,16 +642,14 @@
     el.terminal.hidden = false;
     el.termBody.hidden = false;
     el.termDot.className = 'm10-term-dot is-running';
-    el.termTitle.textContent = '探索中...';
+    el.termTitle.textContent = 'search';
     el.termMeta.textContent = digits;
     el.termLines.textContent = '';
     scrollToElement(el.terminal, state.settings.instantReveal ? 'auto' : 'smooth');
 
-    // Reuse trace only if exact same digits & rules already solved
     if (state.lastSolveTrace && state.lastSolveTrace.key === cacheKey && state.lastSolveTrace.result) {
       const cachedResult = state.lastSolveTrace.result;
       state.currentResult = cachedResult;
-      state.lastSolveCacheHit = true;
       const entries = buildPlaybackEntries(state.lastSolveTrace.events, rules, true);
       playEntries(entries, state.settings.instantReveal, () => {
         if (state.activeRunId !== runId) return;
@@ -695,9 +675,9 @@
       if (state.activeRunId !== runId) return;
       state.activeAbort = null;
       el.termDot.className = 'm10-term-dot is-unsolved';
-      el.termTitle.textContent = '探索エラー';
+      el.termTitle.textContent = 'error';
       el.termMeta.textContent = '';
-      appendTermLine({ kind: 'miss', tag: 'ERR', text: err && err.message ? err.message : '計算中にエラーが発生しました' });
+      appendTermLine({ kind: 'miss', tag: 'ERR', text: err && err.message ? err.message : 'error' });
       if (state.settings.showSignal) setSignalVisual('error', null);
       return;
     }
@@ -745,7 +725,6 @@
       return;
     }
 
-    // Need full enumeration across remaining allowed stages
     const digits = state.normalized.digits;
     const cacheKey = `${digits}::${rulesCacheKey(rules)}`;
     const runId = state.activeRunId;
@@ -753,7 +732,7 @@
     state.allAbort = abortCtrl;
 
     el.allToggleBtn.disabled = true;
-    el.allToggleBtn.textContent = '全解を探索中...';
+    el.allToggleLabel.textContent = '...';
     el.allCancelBtn.hidden = false;
 
     const extraEvents = [];
@@ -774,9 +753,6 @@
       el.allToggleBtn.disabled = false;
       el.allCancelBtn.hidden = true;
       updateAllSolutionsButtonText(state.currentResult);
-      if (global.KonLabT3 && global.KonLabT3.showToast) {
-        global.KonLabT3.showToast('全解の探索中にエラーが発生しました', 'warn');
-      }
       return;
     }
 
@@ -791,7 +767,6 @@
     }
 
     state.currentResult = fullResult;
-    // Keep representative trace intact so re-clicking "答えを見る" replays only the shallowest search.
     if (!state.lastSolveTrace || state.lastSolveTrace.key !== cacheKey) {
       state.lastSolveTrace = { key: cacheKey, events: extraEvents, result: fullResult };
     } else {
@@ -804,23 +779,95 @@
     scrollToElement(el.allPanel, 'smooth');
   }
 
+  function playRoulette(targetDigits, onComplete) {
+    stopRoulette();
+    const mySeq = state.rouletteSeq;
+    const strips = [];
+    el.roulette.textContent = '';
+
+    for (let i = 0; i < targetDigits.length; i += 1) {
+      const slot = document.createElement('div');
+      slot.className = 'm10-reel-slot';
+      const strip = document.createElement('div');
+      strip.className = 'm10-reel-strip';
+
+      // Spin cells (visual blur-free reel) ending with the exact target digit
+      const spinCount = 8 + i * 3;
+      const startDigit = Math.floor(Math.random() * 10);
+      for (let k = 0; k < spinCount; k += 1) {
+        const cell = document.createElement('span');
+        cell.className = 'm10-reel-cell';
+        cell.textContent = String((startDigit + k) % 10);
+        strip.appendChild(cell);
+      }
+      const finalCell = document.createElement('span');
+      finalCell.className = 'm10-reel-cell';
+      finalCell.textContent = targetDigits[i];
+      strip.appendChild(finalCell);
+
+      slot.appendChild(strip);
+      el.roulette.appendChild(slot);
+      strips.push({ strip, finalIdx: spinCount, durationMs: 220 + i * 85 });
+    }
+
+    el.plate.classList.add('is-spinning');
+    el.roulette.hidden = false;
+
+    // Force layout before starting CSS transform transition
+    void el.roulette.offsetHeight;
+
+    global.requestAnimationFrame(() => {
+      if (state.rouletteSeq !== mySeq) return;
+      for (let i = 0; i < strips.length; i += 1) {
+        const s = strips[i];
+        s.strip.style.transition = `transform ${s.durationMs}ms cubic-bezier(0.18, 0.89, 0.32, 1.06)`;
+        s.strip.style.transform = `translateY(-${s.finalIdx * 1.16}em)`;
+      }
+    });
+
+    const totalMs = 220 + (targetDigits.length - 1) * 85 + 30;
+    state.rouletteTimer = global.setTimeout(() => {
+      if (state.rouletteSeq !== mySeq) return;
+      stopRoulette();
+      onComplete();
+    }, totalMs);
+  }
+
   function handleRandomClick() {
     el.input.blur();
     closeSignalLegend();
     cancelActiveRuns();
     resetResultView();
 
+    const rules = getRules(state.settings);
     const prev = state.normalized.ok ? state.normalized.digits : state.lastRandomDigits;
     const prob = Solver.generateRandomProblem({
       digitCount: state.settings.randomDigits,
-      includeUnsolvable: state.settings.randomIncludeUnsolvable,
+      difficulty: state.settings.randomDifficulty,
+      rules,
       previousDigits: prev
     });
+
     state.quizMode = true;
     state.lastRandomDigits = prob.digits;
     el.input.value = prob.digits;
-    updateInputUI(prob.digits);
-    scheduleSignalCheck();
+    el.clearBtn.hidden = false;
+    el.randomBtnLabel.textContent = '次へ';
+
+    const finishPick = () => {
+      updateInputUI(prob.digits);
+      scheduleSignalCheck();
+    };
+
+    if (prefersReducedMotion() || state.settings.instantReveal) {
+      finishPick();
+      return;
+    }
+
+    // While spinning, keep solve button disabled & signal pending/idle
+    el.solveBtn.disabled = true;
+    if (state.settings.showSignal) setSignalVisual('pending', null);
+    playRoulette(prob.digits, finishPick);
   }
 
   function openHelpModal(trigger) {
@@ -866,12 +913,18 @@
   }
 
   function bindEvents() {
+    el.input.addEventListener('focus', () => {
+      if (el.plate.classList.contains('is-spinning')) {
+        stopRoulette();
+        updateInputUI(el.input.value);
+        scheduleSignalCheck();
+      }
+    });
     el.input.addEventListener('input', handleInputChange);
     el.input.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter') {
         e.preventDefault();
-        // Enter only finishes editing (never reveals answer automatically)
         el.input.blur();
       }
     });
@@ -900,14 +953,11 @@
       state.termCollapsed = !state.termCollapsed;
       el.termBody.hidden = state.termCollapsed;
       el.termToggleBtn.setAttribute('aria-expanded', String(!state.termCollapsed));
-      el.termToggleBtn.textContent = state.termCollapsed ? '開く' : '閉じる';
     });
 
     el.allToggleBtn.addEventListener('click', handleToggleAllSolutions);
     el.allCancelBtn.addEventListener('click', () => {
-      if (state.allAbort) {
-        state.allAbort.abort();
-      }
+      if (state.allAbort) state.allAbort.abort();
     });
     el.allMoreBtn.addEventListener('click', () => {
       if (!state.currentResult) return;
@@ -915,7 +965,6 @@
       renderAllSolutionsPanel(state.currentResult, getRules(state.settings), false);
     });
 
-    // Signal legend toggle & outside close
     el.signalBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       const willOpen = el.signalLegend.hidden;
@@ -938,18 +987,20 @@
       }
     });
 
-    // Settings controls
     bindRadioGroup(el.concatSeg, 'data-concat', (val) => {
       applySettingsChange({ concat: val });
+    });
+    bindRadioGroup(el.squareSeg, 'data-sq', (val) => {
+      applySettingsChange({ squareMode: val });
     });
     bindRadioGroup(el.randDigitsSeg, 'data-digits', (val) => {
       applySettingsChange({ randomDigits: Number(val) }, { preserveResult: true });
     });
+    bindRadioGroup(el.randDiffSeg, 'data-diff', (val) => {
+      applySettingsChange({ randomDifficulty: val }, { preserveResult: true });
+    });
     el.sqrtToggle.addEventListener('change', () => {
       applySettingsChange({ allowSqrt: el.sqrtToggle.checked });
-    });
-    el.squareToggle.addEventListener('change', () => {
-      applySettingsChange({ allowSquare: el.squareToggle.checked });
     });
     el.signalToggle.addEventListener('change', () => {
       applySettingsChange({ showSignal: el.signalToggle.checked }, { preserveResult: true });
@@ -957,11 +1008,7 @@
     el.instantToggle.addEventListener('change', () => {
       applySettingsChange({ instantReveal: el.instantToggle.checked }, { preserveResult: true });
     });
-    el.randUnsolvableToggle.addEventListener('change', () => {
-      applySettingsChange({ randomIncludeUnsolvable: el.randUnsolvableToggle.checked }, { preserveResult: true });
-    });
 
-    // Help modal
     el.helpBtn.addEventListener('click', () => openHelpModal(el.helpBtn));
     el.helpModal.addEventListener('click', (e) => {
       if (e.target === el.helpModal || e.target.closest('[data-m10-close-help]')) {
@@ -984,7 +1031,6 @@
       }
     });
 
-    // Cancel running work on page navigation away
     global.addEventListener('pagehide', cancelActiveRuns);
   }
 
