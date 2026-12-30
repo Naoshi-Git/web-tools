@@ -97,6 +97,18 @@
 | `tiff-annotator/style.css` | 1,111 | `@layer app` スタイル。L291 キャンバスとフローティング UI、L490 右ドロワー 4 タブ（画像一覧・統計・色クラス・設定） |
 | `tiff-annotator/plan.md` | 41 | 設計メモ |
 
+### Mini Apps (`miniapps/`)
+
+| パス | 役割と主な内容 |
+| --- | --- |
+| `miniapps/index.html` | Mini Apps 入口ページ（通常のトップツール一覧・ショートカットには混ぜない） |
+| `miniapps/miniapps.css` | Mini Apps 入口ページの `@layer app` スタイル |
+| `miniapps/make10/index.html` | Make 10 ナンバープレート数式パズルの画面定義（`data-t3-sidebar-collapse-below="1120"`） |
+| `miniapps/make10/solver.js` | 厳密有理数（BigInt）・完全有限探索エンジン、段階判定、代表解ランキング、実探索イベント、ランダム問題生成 |
+| `miniapps/make10/app.js` | 画面制御、任意表示の信号機、実探索ログ再生、全解展開、設定永続化（入力履歴は非保存） |
+| `miniapps/make10/style.css` | Make 10 固有の `@layer app` スタイル（ナンバープレート風入力、iOS Safari ズーム・タップ・safe-area 配慮） |
+| `tests/make10-solver.test.mjs` | Make 10 ソルバー単体テスト（Node `node:test`） |
+
 ## 検証・バージョン管理・Git / CI 運用
 
 ### スクリプトと検証コマンド

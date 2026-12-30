@@ -23,7 +23,7 @@ if (!css.includes(`v${version}`)) fail(`shared/t3-ui.css has no versioned import
 
 const drawer960HtmlFiles = ['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'pdf-editor/index.html'];
 const drawer720HtmlFiles = ['tiff-annotator/index.html'];
-const subAppHtmlFiles = ['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'n-in-1-pdf/guide.html', 'pdf-editor/index.html', 'tiff-annotator/index.html'];
+const subAppHtmlFiles = ['n-in-1-pdf/index.html', 'n-in-1-pdf/a3-index.html', 'n-in-1-pdf/guide.html', 'pdf-editor/index.html', 'tiff-annotator/index.html', 'miniapps/index.html', 'miniapps/make10/index.html'];
 const expectedHtmlFiles = ['index.html', ...subAppHtmlFiles];
 const expectedHtmlSet = new Set(expectedHtmlFiles);
 
@@ -67,7 +67,8 @@ for (const rel of htmlFiles) {
   if (drawer720HtmlFiles.includes(rel) &&
       !text.includes('<html lang="ja" data-t3-drawer-collapse-below="720"')) fail(`${rel} missing 720px drawer contract`);
   if (subAppHtmlFiles.includes(rel)) {
-    if (!text.includes('src="../shared/t3-boot.js')) fail(`${rel} missing shared t3-boot.js`);
+    const expectedBoot = toPosix(path.relative(path.dirname(rel), 'shared/t3-boot.js'));
+    if (!text.includes(`src="${expectedBoot}`)) fail(`${rel} missing shared t3-boot.js (${expectedBoot})`);
     if (!/data-t3-sidebar[^>]*data-t3-preload-fallback="true"/.test(text)) fail(`${rel} sidebar missing preload fallback opt-in`);
   }
 }

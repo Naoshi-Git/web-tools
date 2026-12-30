@@ -1,0 +1,62 @@
+/* Mini Apps Landing v3.5.0 */
+@layer app {
+  .miniapps-shell {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 28px 20px calc(40px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  .miniapps-head h1 {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin: 0 0 6px;
+    color: var(--t3-text);
+  }
+
+  .miniapps-head p {
+    margin: 0;
+    font-size: 13px;
+    color: var(--t3-text-muted);
+    line-height: 1.6;
+  }
+
+  .miniapps-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 12px;
+  }
+
+  .miniapps-card {
+    min-height: 152px;
+  }
+
+  .miniapps-foot {
+    padding-top: 12px;
+    border-top: 1px solid var(--t3-border-subtle);
+  }
+
+  .miniapps-back-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 13px;
+    color: var(--t3-text-muted);
+    text-decoration: none;
+    padding: 0 4px;
+    border-radius: var(--t3-radius-xs);
+  }
+
+  .miniapps-back-link:hover {
+    color: var(--t3-text);
+  }
+
+  @media (max-width: 640px) {
+    .miniapps-shell {
+      padding: 20px 16px calc(32px + env(safe-area-inset-bottom, 0px));
+    }
+  }
+}
