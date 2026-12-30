@@ -20,14 +20,14 @@
   <meta property="og:type" content="website" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preload" href="../../shared/apps.json?v=3.5.4" as="fetch" crossorigin>
+  <link rel="preload" href="../../shared/apps.json?v=3.5.5" as="fetch" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap"></noscript>
-  <script src="../../shared/t3-boot.js?v=3.5.4"></script>
-  <link rel="stylesheet" href="../../shared/t3-ui.css?v=3.5.4">
-  <link rel="stylesheet" href="./style.css?v=3.5.4">
+  <script src="../../shared/t3-boot.js?v=3.5.5"></script>
+  <link rel="stylesheet" href="../../shared/t3-ui.css?v=3.5.5">
+  <link rel="stylesheet" href="./style.css?v=3.5.5">
 </head>
-<body data-app-name="Make 10" data-app-version="3.5.4">
+<body data-app-name="Make 10" data-app-version="3.5.5">
   <a class="t3-skip-link" href="#t3-main-content">メインコンテンツへスキップ</a>
   <div class="t3-shell">
     <aside class="t3-sidebar" id="t3-sidebar" data-t3-sidebar data-t3-preload-fallback="true" data-active-app="make10" data-base-path="../../" aria-label="ツールナビゲーション"></aside>
@@ -64,6 +64,14 @@
       <main class="t3-content m10-scroll" id="t3-main-content" tabindex="-1">
         <div class="m10-stage">
           <section class="m10-problem-section" aria-label="問題">
+            <div class="m10-chrono" id="m10Chrono" role="timer" aria-live="off" aria-label="経過時間" hidden>
+              <span class="m10-chrono-dot" id="m10ChronoDot" aria-hidden="true"></span>
+              <span class="m10-chrono-digits" id="m10ChronoDigits">
+                <span class="m10-chrono-main" id="m10ChronoMain">00</span><span class="m10-chrono-frac" id="m10ChronoFrac">.00</span>
+              </span>
+              <span class="m10-chrono-tag" id="m10ChronoTag" hidden></span>
+            </div>
+
             <div class="m10-plate" id="m10Plate">
               <span class="m10-plate-bolt m10-plate-bolt-left" aria-hidden="true"></span>
               <span class="m10-plate-bolt m10-plate-bolt-right" aria-hidden="true"></span>
@@ -349,6 +357,20 @@
             </label>
           </div>
         </div>
+
+        <div class="t3-pop-row">
+          <span class="t3-pop-row-label">
+            <svg class="m10-pop-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="3.5" width="7" height="5" rx="1"/><line x1="5" y1="12" x2="19" y2="12"/><rect x="8.5" y="15.5" width="7" height="5" rx="1"/></svg>
+            <label for="m10FracToggle">途中分数</label>
+            <button type="button" class="t3-help-btn" data-t3-help-title="途中分数" data-t3-help="OFFにすると、割り切れない割り算（途中が分数になる計算）を禁止します。例: 1199 は解なしになります。" aria-label="途中分数ルールの説明">?</button>
+          </span>
+          <div class="t3-pop-ctrl">
+            <label class="t3-switch">
+              <input type="checkbox" id="m10FracToggle" aria-label="途中式に分数を使う" checked>
+              <span class="t3-switch-track"></span>
+            </label>
+          </div>
+        </div>
       </div>
 
       <div class="t3-pop-section">
@@ -439,6 +461,19 @@
             </div>
           </div>
         </div>
+
+        <div class="t3-pop-row">
+          <span class="t3-pop-row-label">
+            <svg class="m10-pop-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg>
+            <label for="m10TimerToggle">タイマー</label>
+          </span>
+          <div class="t3-pop-ctrl">
+            <label class="t3-switch">
+              <input type="checkbox" id="m10TimerToggle" aria-label="ランダム出題時にタイマーを表示" checked>
+              <span class="t3-switch-track"></span>
+            </label>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -479,7 +514,7 @@
           <h3>ルール</h3>
           <ul>
             <li>2〜4桁を各1回使い、厳密に10を作ります（先頭0保持、ゼロ除算禁止）。</li>
-            <li>既定は四則演算（+ − × ÷）のみ。設定で連結・二乗（2消費/記号）・平方根を追加できます。</li>
+            <li>既定は四則演算（+ − × ÷）のみ。設定で連結・二乗（2消費/記号）・平方根を追加でき、途中分数の可否も切り替えられます。</li>
             <li>手入力で解なし時は、設定を変えずにその場限りで「拡張で探す」も使えます。</li>
           </ul>
         </div>
@@ -497,7 +532,7 @@
         </div>
         <div class="m10-help-block">
           <h3>ブロック操作と履歴</h3>
-          <p>4マスボタンで数字ブロックを「数字 → 記号 → 数字」の順に組み合わせて10を試せます（√・x² は選択した1枚に適用）。右上の時計ボタンから最近の出題・入力を見返して復元できます。</p>
+          <p>4マスボタンで数字ブロックを「数字 → 記号 → 数字」の順に組み合わせて10を試せます（√・x² は選択した1枚に適用）。計算後のブロックは自動で選択状態になるため続けて操作でき、別のブロックをタップすれば切り替えられます。ランダム出題時はプレート上にストップウォッチが表示され（設定でOFF可）、右上の時計ボタンから最近の出題・入力とクリアタイムを見返して復元できます。</p>
         </div>
       </div>
       <div class="t3-modal-foot">
@@ -507,9 +542,9 @@
     </div>
   </div>
 
-  <script src="../../shared/t3-ui.js?v=3.5.4"></script>
-  <script src="./solver.js?v=3.5.4"></script>
-  <script src="./play.js?v=3.5.4"></script>
-  <script src="./app.js?v=3.5.4"></script>
+  <script src="../../shared/t3-ui.js?v=3.5.5"></script>
+  <script src="./solver.js?v=3.5.5"></script>
+  <script src="./play.js?v=3.5.5"></script>
+  <script src="./app.js?v=3.5.5"></script>
 </body>
 </html>

@@ -1,12 +1,13 @@
-/* Make 10 Interactive Play & History Engine v3.5.4
+/* Make 10 Interactive Play & History Engine v3.5.5
  * Classic JS IIFE — works in browser (window.Make10Play) and Node (module.exports).
  */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.4';
+  const APP_VERSION = '3.5.5';
   const HISTORY_KEY = 'make10:history:v1';
   const MAX_HISTORY = 40;
+  const MAX_CHRONO_MS = 5999990; // 99:59.99
 
   const Solver = (typeof module === 'object' && module.exports)
     ? require('./solver.js')
@@ -35,7 +36,7 @@
 
   function rulesKey(rulesInput) {
     const r = Solver.normalizeRules(rulesInput);
-    return `${r.concat}|${r.allowSqrt ? 1 : 0}|${r.squareMode}`;
+    return `${r.concat}|${r.allowSqrt ? 1 : 0}|${r.squareMode}|${r.allowFractions ? 1 : 0}`;
   }
 
   function opSymbol(op) {
@@ -178,8 +179,12 @@
       if (!session.rules.allowSqrt) {
         return { ok: false, reason: '平方根は無効です' };
       }
-      if (Rat.sqrt(tile.val) === null) {
+      const sr = Rat.sqrt(tile.val);
+      if (sr === null) {
         return { ok: false, reason: '有理数の平方根になりません' };
+      }
+      if (!session.rules.allowFractions && sr.d !== 1n) {
+        return { ok: false, reason: '結果が分数になります（途中分数OFF）' };
       }
       return { ok: true, reason: null };
     }
@@ -259,6 +264,9 @@
         return { ok: false, error: '0では割れません', session };
       }
       val = Rat.div(tileA.val, tileB.val);
+      if (!session.rules.allowFractions && val && val.d !== 1n) {
+        return { ok: false, error: '割り切れません（途中分数OFF）', session };
+      }
     }
     if (!val) {
       return { ok: false, error: '計算できません', session };
@@ -442,6 +450,40 @@
     return createSession(session.digits, session.rules);
   }
 
+  function getAutoSelectTileId(session) {
+    if (!session || !Array.isArray(session.blocks) || session.blocks.length === 0) {
+      return null;
+    }
+    if (session.blocks.length === 1) {
+      return (session.outcome && session.outcome.status === 'can_unary')
+        ? session.blocks[0].id
+        : null;
+    }
+    if (session.lastMergedId !== null && findTile(session, session.lastMergedId)) {
+      return session.lastMergedId;
+    }
+    return null;
+  }
+
+  function formatChrono(ms) {
+    const raw = (Number.isFinite(ms) && ms > 0) ? ms : 0;
+    if (raw >= MAX_CHRONO_MS) {
+      return { main: '99:59', frac: '.99', full: '99:59.99', capped: true };
+    }
+    const centis = Math.floor(raw / 10);
+    const totalSec = Math.floor(centis / 100);
+    const cs = centis % 100;
+    const frac = `.${String(cs).padStart(2, '0')}`;
+    if (totalSec < 60) {
+      const main = String(totalSec).padStart(2, '0');
+      return { main, frac, full: `${main}${frac}`, capped: false };
+    }
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    const main = `${mins}:${String(secs).padStart(2, '0')}`;
+    return { main, frac, full: `${main}${frac}`, capped: false };
+  }
+
   function matchWithSolver(outcome, digits, rulesInput) {
     if (!outcome || outcome.status !== 'solved') return null;
     const rules = Solver.normalizeRules(rulesInput);
@@ -475,7 +517,8 @@
     return {
       concat: r.concat,
       allowSqrt: r.allowSqrt,
-      squareMode: r.squareMode
+      squareMode: r.squareMode,
+      allowFractions: r.allowFractions
     };
   }
 
@@ -498,6 +541,9 @@
     const ts = Number.isFinite(raw.timestamp) && raw.timestamp > 0
       ? Math.floor(raw.timestamp)
       : Date.now();
+    const solveTimeMs = (status === 'played' && Number.isFinite(raw.solveTimeMs) && raw.solveTimeMs >= 0)
+      ? Math.min(Math.round(raw.solveTimeMs), MAX_CHRONO_MS)
+      : null;
     return {
       id: `${norm.digits}::${rulesKey(rules)}`,
       digits: norm.digits,
@@ -506,6 +552,7 @@
       status,
       expr,
       stage: (status === 'played' || status === 'solved') ? stage : null,
+      solveTimeMs,
       timestamp: ts
     };
   }
@@ -574,6 +621,11 @@
       const stage = keepExistingStatus
         ? existing.stage
         : (incoming.stage || ((status === 'played' || status === 'solved') ? existing.stage : null));
+      const solveTimeMs = status === 'played'
+        ? (keepExistingStatus
+          ? existing.solveTimeMs
+          : (incoming.solveTimeMs !== null ? incoming.solveTimeMs : existing.solveTimeMs))
+        : null;
       merged = {
         id: incoming.id,
         digits: incoming.digits,
@@ -582,6 +634,7 @@
         status,
         expr: (status === 'played' || status === 'solved') ? expr : null,
         stage: (status === 'played' || status === 'solved') ? stage : null,
+        solveTimeMs,
         timestamp: incoming.timestamp
       };
     }
@@ -614,6 +667,7 @@
     VERSION: APP_VERSION,
     HISTORY_KEY,
     MAX_HISTORY,
+    MAX_CHRONO_MS,
     rulesKey,
     classifyAstStage,
     createSession,
@@ -628,6 +682,8 @@
     applyUnary,
     undo,
     reset,
+    getAutoSelectTileId,
+    formatChrono,
     matchWithSolver,
     History
   });

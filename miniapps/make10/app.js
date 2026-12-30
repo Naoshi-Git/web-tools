@@ -1,11 +1,11 @@
-/* Make 10 Mini App UI Controller v3.5.4 */
+/* Make 10 Mini App UI Controller v3.5.5 */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.4';
+  const APP_VERSION = '3.5.5';
   const SETTINGS_KEY = 'make10:settings:v2';
   const LEGACY_SETTINGS_KEY = 'make10:settings:v1';
-  const TEMP_EXT_RULES = { concat: 'adjacent', allowSqrt: true, squareMode: 'consume2' };
+  const TEMP_EXT_RULES = { concat: 'adjacent', allowSqrt: true, squareMode: 'consume2', allowFractions: true };
   const PAGE_SIZE = 50;
   const PLAYBACK_STEP_MS = 38;
   const MAX_PLAYBACK_LINES = 14;
@@ -21,9 +21,11 @@
     concat: 'none',
     squareMode: 'off', // 'off' | 'consume2' | 'free'
     allowSqrt: false,
+    allowFractions: true,
     showSignal: false,
     showHint: true,
     saveHistory: true,
+    showTimer: true,
     instantReveal: false,
     randomDigits: 4,
     randomDifficulty: 'normal' // 'easy' | 'normal' | 'hard' | 'any'
@@ -45,9 +47,11 @@
           concat: ['none', 'adjacent', 'free'].includes(parsed.concat) ? parsed.concat : 'none',
           squareMode,
           allowSqrt: parsed.allowSqrt === true,
+          allowFractions: parsed.allowFractions !== false,
           showSignal: parsed.showSignal === true,
           showHint: parsed.showHint !== false,
           saveHistory: parsed.saveHistory !== false,
+          showTimer: parsed.showTimer !== false,
           instantReveal: parsed.instantReveal === true,
           randomDigits: [2, 3, 4].includes(Number(parsed.randomDigits)) ? Number(parsed.randomDigits) : 4,
           randomDifficulty
@@ -82,7 +86,8 @@
     return Solver.normalizeRules({
       concat: settings.concat,
       allowSqrt: settings.allowSqrt,
-      squareMode: settings.squareMode
+      squareMode: settings.squareMode,
+      allowFractions: settings.allowFractions !== false
     });
   }
 
@@ -93,6 +98,10 @@
   // DOM refs
   const el = {
     scrollContainer: document.getElementById('t3-main-content'),
+    chrono: document.getElementById('m10Chrono'),
+    chronoMain: document.getElementById('m10ChronoMain'),
+    chronoFrac: document.getElementById('m10ChronoFrac'),
+    chronoTag: document.getElementById('m10ChronoTag'),
     plate: document.getElementById('m10Plate'),
     input: document.getElementById('m10DigitInput'),
     roulette: document.getElementById('m10Roulette'),
@@ -183,9 +192,11 @@
     concatSeg: document.getElementById('m10ConcatSeg'),
     squareSeg: document.getElementById('m10SquareSeg'),
     sqrtToggle: document.getElementById('m10SqrtToggle'),
+    fracToggle: document.getElementById('m10FracToggle'),
     signalToggle: document.getElementById('m10SignalToggle'),
     hintToggle: document.getElementById('m10HintToggle'),
     historyToggle: document.getElementById('m10HistoryToggle'),
+    timerToggle: document.getElementById('m10TimerToggle'),
     instantToggle: document.getElementById('m10InstantToggle'),
     randDigitsSeg: document.getElementById('m10RandDigitsSeg'),
     randDiffSeg: document.getElementById('m10RandDiffSeg'),
@@ -229,11 +240,165 @@
     termCollapsed: false,
     helpTrigger: null,
     lastSolveTrace: null,
-    activeRulesOverride: null
+    activeRulesOverride: null,
+    chronoStatus: 'idle', // 'idle' | 'ready' | 'running' | 'cleared' | 'stopped'
+    chronoStartMs: null,
+    chronoElapsedMs: null,
+    chronoRafId: null,
+    chronoIntervalId: null
   };
 
+  function nowMs() {
+    return (global.performance && typeof global.performance.now === 'function')
+      ? global.performance.now()
+      : Date.now();
+  }
+
+  function stopChronoLoop() {
+    if (state.chronoRafId !== null && typeof global.cancelAnimationFrame === 'function') {
+      global.cancelAnimationFrame(state.chronoRafId);
+    }
+    state.chronoRafId = null;
+    if (state.chronoIntervalId !== null) {
+      global.clearInterval(state.chronoIntervalId);
+    }
+    state.chronoIntervalId = null;
+  }
+
+  function renderChrono() {
+    if (!el.chrono) return;
+    const status = state.chronoStatus;
+    if (status === 'idle' || state.settings.showTimer === false) {
+      el.chrono.hidden = true;
+      el.chrono.classList.remove('is-ready', 'is-running', 'is-cleared', 'is-stopped', 'is-capped');
+      el.chronoTag.hidden = true;
+      el.chronoTag.textContent = '';
+      return;
+    }
+
+    const ms = status === 'ready'
+      ? 0
+      : (status === 'running' && state.chronoStartMs !== null
+        ? Math.max(0, nowMs() - state.chronoStartMs)
+        : (Number.isFinite(state.chronoElapsedMs) ? state.chronoElapsedMs : 0));
+    const fmt = Play.formatChrono(ms);
+
+    el.chrono.hidden = false;
+    el.chrono.classList.toggle('is-ready', status === 'ready');
+    el.chrono.classList.toggle('is-running', status === 'running');
+    el.chrono.classList.toggle('is-cleared', status === 'cleared');
+    el.chrono.classList.toggle('is-stopped', status === 'stopped');
+    el.chrono.classList.toggle('is-capped', status === 'running' && fmt.capped);
+    el.chronoMain.textContent = fmt.main;
+    el.chronoFrac.textContent = fmt.frac;
+
+    if (status === 'cleared') {
+      el.chronoTag.textContent = 'FINISH';
+      el.chronoTag.hidden = false;
+    } else if (status === 'stopped') {
+      el.chronoTag.textContent = 'STOP';
+      el.chronoTag.hidden = false;
+    } else {
+      el.chronoTag.textContent = '';
+      el.chronoTag.hidden = true;
+    }
+  }
+
+  function startChronoTick() {
+    stopChronoLoop();
+    if (state.chronoStatus !== 'running' || state.settings.showTimer === false) return;
+    if (document.hidden) return;
+
+    const tick = () => {
+      if (state.chronoStatus !== 'running' || state.settings.showTimer === false || document.hidden) {
+        stopChronoLoop();
+        return;
+      }
+      const elapsed = Math.max(0, nowMs() - state.chronoStartMs);
+      if (elapsed >= Play.MAX_CHRONO_MS) {
+        state.chronoElapsedMs = Play.MAX_CHRONO_MS;
+        renderChrono();
+        stopChronoLoop();
+        return;
+      }
+      renderChrono();
+      if (!prefersReducedMotion() && typeof global.requestAnimationFrame === 'function') {
+        if (state.chronoIntervalId !== null) {
+          global.clearInterval(state.chronoIntervalId);
+          state.chronoIntervalId = null;
+        }
+        state.chronoRafId = global.requestAnimationFrame(tick);
+      }
+    };
+
+    if (prefersReducedMotion() || typeof global.requestAnimationFrame !== 'function') {
+      tick();
+      if (state.chronoStatus === 'running' && (nowMs() - state.chronoStartMs) < Play.MAX_CHRONO_MS) {
+        state.chronoIntervalId = global.setInterval(tick, 100);
+      }
+    } else {
+      state.chronoRafId = global.requestAnimationFrame(tick);
+    }
+  }
+
+  function resetChrono() {
+    stopChronoLoop();
+    state.chronoStatus = 'idle';
+    state.chronoStartMs = null;
+    state.chronoElapsedMs = null;
+    renderChrono();
+  }
+
+  function prepareChronoReady() {
+    stopChronoLoop();
+    if (state.settings.showTimer === false) {
+      resetChrono();
+      return;
+    }
+    state.chronoStatus = 'ready';
+    state.chronoStartMs = null;
+    state.chronoElapsedMs = 0;
+    renderChrono();
+  }
+
+  function startChrono() {
+    stopChronoLoop();
+    if (state.settings.showTimer === false) {
+      resetChrono();
+      return;
+    }
+    state.chronoStatus = 'running';
+    state.chronoStartMs = nowMs();
+    state.chronoElapsedMs = 0;
+    renderChrono();
+    startChronoTick();
+  }
+
+  function finishChrono(mode) {
+    if (state.chronoStatus !== 'running') return state.chronoElapsedMs;
+    stopChronoLoop();
+    const raw = state.chronoStartMs !== null ? Math.max(0, nowMs() - state.chronoStartMs) : 0;
+    const clamped = Math.min(Math.round(raw), Play.MAX_CHRONO_MS);
+    state.chronoElapsedMs = clamped;
+    state.chronoStatus = mode === 'cleared' ? 'cleared' : 'stopped';
+    renderChrono();
+    return clamped;
+  }
+
+  function restoreChronoCleared(ms) {
+    stopChronoLoop();
+    if (state.settings.showTimer === false || !Number.isFinite(ms) || ms < 0) {
+      resetChrono();
+      return;
+    }
+    state.chronoStatus = 'cleared';
+    state.chronoStartMs = null;
+    state.chronoElapsedMs = Math.min(Math.round(ms), Play.MAX_CHRONO_MS);
+    renderChrono();
+  }
+
   function rulesCacheKey(rules) {
-    return `${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}`;
+    return `${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}|${rules.allowFractions !== false ? 1 : 0}`;
   }
 
   function formatMs(ms) {
@@ -342,6 +507,9 @@
     if (r.allowSqrt) parts.push('√');
     if (r.squareMode === 'consume2') parts.push('x²(2消費)');
     else if (r.squareMode === 'free') parts.push('x²');
+    if (!r.allowFractions) {
+      return parts.length ? `${parts.join('·')}·整数` : '整数のみ';
+    }
     return parts.length ? parts.join('·') : '四則';
   }
 
@@ -427,6 +595,12 @@
       ruleSpan.textContent = formatRuleSummary(entry.rules);
 
       top.appendChild(badge);
+      if (entry.status === 'played' && Number.isFinite(entry.solveTimeMs)) {
+        const timeSpan = document.createElement('span');
+        timeSpan.className = 'm10-hist-time';
+        timeSpan.textContent = `${Play.formatChrono(entry.solveTimeMs).full}s`;
+        top.appendChild(timeSpan);
+      }
       top.appendChild(ruleSpan);
       mainBtn.appendChild(top);
 
@@ -482,7 +656,8 @@
       state.settings = Object.assign({}, state.settings, {
         concat: entry.rules.concat,
         allowSqrt: entry.rules.allowSqrt,
-        squareMode: entry.rules.squareMode
+        squareMode: entry.rules.squareMode,
+        allowFractions: entry.rules.allowFractions !== false
       });
       saveSettings(state.settings);
       syncSettingsControls();
@@ -496,6 +671,18 @@
     updateInputUI(entry.digits);
     scheduleSignalCheck();
     scrollToPlateTop(true);
+
+    if (entry.source === 'random' && state.settings.showTimer !== false) {
+      if (entry.status === 'played' && Number.isFinite(entry.solveTimeMs)) {
+        restoreChronoCleared(entry.solveTimeMs);
+      } else if (entry.status === 'pending') {
+        startChrono();
+      } else {
+        resetChrono();
+      }
+    } else {
+      resetChrono();
+    }
 
     const rules = getRules(state.settings);
     if (entry.status === 'pending') {
@@ -572,17 +759,12 @@
       return;
     }
     if (s.blocks.length === 1) {
-      if (s.outcome && s.outcome.status === 'can_unary') {
-        state.playSelectedId = s.blocks[0].id;
-        state.playPendingOp = null;
-      } else {
-        state.playSelectedId = null;
-        state.playPendingOp = null;
-      }
+      state.playSelectedId = Play.getAutoSelectTileId(s);
+      state.playPendingOp = null;
       return;
     }
     if (state.playSelectedId !== null && !Play.findTile(s, state.playSelectedId)) {
-      state.playSelectedId = null;
+      state.playSelectedId = Play.getAutoSelectTileId(s);
       state.playPendingOp = null;
     }
   }
@@ -717,15 +899,18 @@
       el.playOutcomeBadge.className = 't3-badge m10-stage-badge is-l1';
       el.playOutcomeExpr.textContent = `${s.outcome.expr} = 10`;
 
+      const notes = [];
+      if (state.quizMode && state.settings.showTimer !== false && state.chronoStatus === 'cleared' && Number.isFinite(state.chronoElapsedMs)) {
+        notes.push(`${Play.formatChrono(state.chronoElapsedMs).full}s`);
+      }
       if (state.playMatch) {
-        const notes = [];
         if (state.playMatch.isRepresentative) notes.push('代表解と一致');
         else if (state.playMatch.hasShallower) notes.push('四則・より浅い別解あり');
         if (state.playMatch.shallowTotal > 1) notes.push(`全 ${state.playMatch.shallowTotal} 通り以上`);
-        if (notes.length > 0) {
-          el.playOutcomeNote.textContent = notes.join(' · ');
-          el.playOutcomeNote.hidden = false;
-        }
+      }
+      if (notes.length > 0) {
+        el.playOutcomeNote.textContent = notes.join(' · ');
+        el.playOutcomeNote.hidden = false;
       }
       el.playOutcomeActions.hidden = false;
     } else if (s.outcome && s.outcome.status === 'not_ten') {
@@ -743,6 +928,12 @@
     state.playMatch = null;
     const s = state.playSession;
     if (s && s.outcome && s.outcome.status === 'solved') {
+      if (state.quizMode && state.settings.showTimer !== false && state.chronoStatus === 'running') {
+        finishChrono('cleared');
+      }
+      const recordedTime = (state.quizMode && state.settings.showTimer !== false && state.chronoStatus === 'cleared' && Number.isFinite(state.chronoElapsedMs))
+        ? state.chronoElapsedMs
+        : null;
       state.playMatch = Play.matchWithSolver(s.outcome, s.digits, s.rules);
       recordHistory({
         digits: s.digits,
@@ -750,7 +941,8 @@
         source: state.quizMode ? 'random' : 'manual',
         status: 'played',
         expr: s.outcome.expr,
-        stage: s.outcome.stage
+        stage: s.outcome.stage,
+        solveTimeMs: recordedTime
       });
       state.playResultActive = true;
       el.result.hidden = false;
@@ -835,7 +1027,7 @@
         return;
       }
       state.playSession = res.session;
-      state.playSelectedId = null;
+      state.playSelectedId = Play.getAutoSelectTileId(res.session);
       state.playPendingOp = null;
       afterPlayMutation();
       renderPlayCard();
@@ -874,7 +1066,7 @@
         return;
       }
       state.playSession = res.session;
-      state.playSelectedId = null;
+      state.playSelectedId = Play.getAutoSelectTileId(res.session);
       state.playPendingOp = null;
       afterPlayMutation();
       renderPlayCard();
@@ -888,7 +1080,7 @@
   function handlePlayUndo() {
     if (!state.playSession || state.playSession.undoStack.length === 0) return;
     state.playSession = Play.undo(state.playSession);
-    state.playSelectedId = null;
+    state.playSelectedId = Play.getAutoSelectTileId(state.playSession);
     state.playPendingOp = null;
     state.playFeedback = '';
     afterPlayMutation();
@@ -1040,9 +1232,11 @@
       el.hintBadge.textContent = '';
       el.hintMoreBtn.hidden = true;
       const hasExt = Solver.hasExtensions(session.rules);
-      el.hintUnsolvedText.textContent = hasExt ? '現在のルールでは解なし' : '四則のみでは解なし';
+      el.hintUnsolvedText.textContent = hasExt
+        ? '現在のルールでは解なし'
+        : (session.rules.allowFractions ? '四則のみでは解なし' : '整数四則では解なし');
       const userRules = getRules(state.settings);
-      const canExpand = !session.isTempExt && (userRules.concat === 'none' || !userRules.allowSqrt || userRules.squareMode === 'off');
+      const canExpand = !session.isTempExt && (userRules.concat === 'none' || !userRules.allowSqrt || userRules.squareMode === 'off' || !userRules.allowFractions);
       el.hintTryExtBtn.hidden = !canExpand;
       el.hintUnsolved.hidden = false;
       return;
@@ -1174,7 +1368,7 @@
     const ext = Solver.hasExtensions(rules);
     if (!ext) {
       el.legendGreenText.textContent = '+ − ×';
-      el.legendYellowText.textContent = '÷ · 分数';
+      el.legendYellowText.textContent = rules.allowFractions ? '÷ · 分数' : '÷ · 負数';
       return;
     }
     el.legendGreenText.textContent = '+ − × ÷';
@@ -1204,8 +1398,9 @@
     if (status === 'pending') aria = '判定中';
     else if (status === 'green') aria = subTier === 'basic' ? '緑: + − × で解ける' : '緑: 四則で解ける';
     else if (status === 'yellow') {
-      if (subTier === 'advanced') aria = '黄: ÷ や分数・負数が必要';
-      else {
+      if (subTier === 'advanced') {
+        aria = getRules(state.settings).allowFractions ? '黄: ÷ や分数・負数が必要' : '黄: ÷ や負数が必要';
+      } else {
         const stLabel = stage ? stageBadgeText(stage, getRules(state.settings)) : '拡張';
         aria = `黄: ${stLabel}`;
       }
@@ -1304,6 +1499,7 @@
 
   function handleInputChange() {
     state.quizMode = false;
+    resetChrono();
     cancelActiveRuns();
     resetResultView();
     resetHintView();
@@ -1327,23 +1523,57 @@
     setRadioUI(el.concatSeg, 'data-concat', s.concat);
     setRadioUI(el.squareSeg, 'data-sq', s.squareMode);
     el.sqrtToggle.checked = s.allowSqrt;
+    el.fracToggle.checked = s.allowFractions !== false;
     el.signalToggle.checked = s.showSignal;
     el.hintToggle.checked = s.showHint !== false;
     el.historyToggle.checked = s.saveHistory !== false;
+    el.timerToggle.checked = s.showTimer !== false;
     el.instantToggle.checked = s.instantReveal;
     setRadioUI(el.randDigitsSeg, 'data-digits', s.randomDigits);
     setRadioUI(el.randDiffSeg, 'data-diff', s.randomDifficulty);
   }
 
+  function finalizeInterruptedSpin() {
+    updateInputUI(el.input.value);
+    if (state.normalized.ok) {
+      const rules = getRules(state.settings);
+      recordHistory({
+        digits: state.normalized.digits,
+        rules,
+        source: state.quizMode ? 'random' : 'manual',
+        status: 'pending'
+      });
+      if (state.playOpen) {
+        state.playSession = Play.createSession(state.normalized.digits, rules);
+        state.playSelectedId = null;
+        state.playPendingOp = null;
+        state.playFeedback = '';
+        state.playMatch = null;
+        renderPlayCard();
+      }
+      if (state.quizMode && state.settings.showTimer !== false) {
+        startChrono();
+      } else {
+        resetChrono();
+      }
+    } else {
+      resetChrono();
+    }
+  }
+
   function applySettingsChange(patch, opts) {
+    const wasSpinning = el.plate.classList.contains('is-spinning');
     state.settings = Object.assign({}, state.settings, patch);
     saveSettings(state.settings);
     syncSettingsControls();
     cancelActiveRuns();
     if (!(opts && opts.preserveResult)) {
+      resetChrono();
       resetResultView();
       resetHintView();
       resetPlayView();
+    } else if (wasSpinning) {
+      finalizeInterruptedSpin();
     }
     updateHintVisibility();
     scheduleSignalCheck();
@@ -1560,7 +1790,7 @@
       el.exprMain.classList.add('is-unsolved');
       el.exprMain.textContent = '解なし';
       const userRules = getRules(state.settings);
-      const canExpand = !isTempExt && (userRules.concat === 'none' || !userRules.allowSqrt || userRules.squareMode === 'off');
+      const canExpand = !isTempExt && (userRules.concat === 'none' || !userRules.allowSqrt || userRules.squareMode === 'off' || !userRules.allowFractions);
       el.tryExtBtn.hidden = !canExpand;
       el.unsolvedActions.hidden = false;
     }
@@ -1714,6 +1944,10 @@
     const digits = state.normalized.digits;
     if (el.input.value !== digits) {
       el.input.value = digits;
+    }
+
+    if (state.chronoStatus === 'running') {
+      finishChrono('stopped');
     }
 
     cancelActiveRuns();
@@ -1968,6 +2202,7 @@
         state.playMatch = null;
         renderPlayCard();
       }
+      startChrono();
     };
 
     if (prefersReducedMotion() || state.settings.instantReveal) {
@@ -1979,6 +2214,7 @@
     el.solveBtn.disabled = true;
     el.hintBtn.disabled = true;
     el.playBtn.disabled = true;
+    prepareChronoReady();
     if (state.settings.showSignal) setSignalVisual('pending', null);
     playRoulette(prob.digits, finishPick);
     if (el.playCard && state.playOpen) el.playCard.inert = true;
@@ -1998,6 +2234,7 @@
 
   function handleNextManualFromResult() {
     state.quizMode = false;
+    resetChrono();
     cancelActiveRuns();
     resetResultView();
     resetHintView();
@@ -2068,25 +2305,8 @@
     el.input.addEventListener('focus', () => {
       if (el.plate.classList.contains('is-spinning')) {
         stopRoulette();
-        updateInputUI(el.input.value);
+        finalizeInterruptedSpin();
         scheduleSignalCheck();
-        if (state.normalized.ok) {
-          const rules = getRules(state.settings);
-          recordHistory({
-            digits: state.normalized.digits,
-            rules,
-            source: state.quizMode ? 'random' : 'manual',
-            status: 'pending'
-          });
-          if (state.playOpen) {
-            state.playSession = Play.createSession(state.normalized.digits, rules);
-            state.playSelectedId = null;
-            state.playPendingOp = null;
-            state.playFeedback = '';
-            state.playMatch = null;
-            renderPlayCard();
-          }
-        }
       }
     });
     el.input.addEventListener('input', handleInputChange);
@@ -2118,6 +2338,7 @@
 
     el.clearBtn.addEventListener('click', () => {
       state.quizMode = false;
+      resetChrono();
       cancelActiveRuns();
       resetResultView();
       resetHintView();
@@ -2257,6 +2478,9 @@
     el.sqrtToggle.addEventListener('change', () => {
       applySettingsChange({ allowSqrt: el.sqrtToggle.checked });
     });
+    el.fracToggle.addEventListener('change', () => {
+      applySettingsChange({ allowFractions: el.fracToggle.checked });
+    });
     el.signalToggle.addEventListener('change', () => {
       applySettingsChange({ showSignal: el.signalToggle.checked }, { preserveResult: true });
     });
@@ -2266,6 +2490,15 @@
     el.historyToggle.addEventListener('change', () => {
       applySettingsChange({ saveHistory: el.historyToggle.checked }, { preserveResult: true });
       renderHistoryPopover();
+    });
+    el.timerToggle.addEventListener('change', () => {
+      applySettingsChange({ showTimer: el.timerToggle.checked }, { preserveResult: true });
+      if (!el.timerToggle.checked) {
+        resetChrono();
+      }
+      if (state.playOpen) {
+        renderPlayCard();
+      }
     });
     el.instantToggle.addEventListener('change', () => {
       applySettingsChange({ instantReveal: el.instantToggle.checked }, { preserveResult: true });
@@ -2293,7 +2526,19 @@
       }
     });
 
-    global.addEventListener('pagehide', cancelActiveRuns);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopChronoLoop();
+      } else if (state.chronoStatus === 'running' && state.settings.showTimer !== false) {
+        renderChrono();
+        startChronoTick();
+      }
+    });
+
+    global.addEventListener('pagehide', () => {
+      stopChronoLoop();
+      cancelActiveRuns();
+    });
   }
 
   function init() {
