@@ -1,15 +1,15 @@
-/* Make 10 Exact Rational Solver v3.5.1
+/* Make 10 Exact Rational Solver v3.5.2
  * Classic JS IIFE — works in browser (window.Make10Solver) and Node (module.exports).
  */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.1';
+  const APP_VERSION = '3.5.2';
 
   const DEFAULT_RULES = Object.freeze({
-    concat: 'adjacent', // 'none' | 'adjacent' | 'free'
-    allowSqrt: true,
-    squareMode: 'consume2' // 'off' | 'consume2' | 'free'
+    concat: 'none', // 'none' | 'adjacent' | 'free'
+    allowSqrt: false,
+    squareMode: 'off' // 'off' | 'consume2' | 'free'
   });
 
   const STAGE_META = Object.freeze({
@@ -202,10 +202,28 @@
     return stage || '';
   }
 
+  function hasExtensions(rulesInput) {
+    const r = normalizeRules(rulesInput);
+    return r.concat !== 'none' || r.allowSqrt || r.squareMode !== 'off';
+  }
+
+  function getSubStageLabel(sol, rulesInput) {
+    if (!sol) return '解なし';
+    if (sol.minStage === 'L1') {
+      if (sol.arithTier === 0) return '+ −';
+      if (sol.arithTier === 1) return '+ − ×';
+      if (sol.arithTier === 2) return '+ − × ÷';
+      if (sol.arithTier === 3) return '負数含む';
+      return '分数含む';
+    }
+    return getStageLabel(sol.minStage, rulesInput);
+  }
+
   function evalAst(node) {
     if (!node || typeof node !== 'object') return null;
     switch (node.type) {
       case 'num': {
+        if (node.val && typeof node.val.n === 'bigint' && typeof node.val.d === 'bigint') return node.val;
         if (typeof node.text !== 'string' || !/^[0-9]+$/.test(node.text)) return null;
         return Rat.fromInt(node.text);
       }
@@ -409,6 +427,179 @@
     return null;
   }
 
+  function isPureFlatChain(node, targetOp) {
+    if (!node) return false;
+    if (node.type === 'num') return true;
+    if (node.type === 'bin' && node.op === targetOp) {
+      return isPureFlatChain(node.left, targetOp) && isPureFlatChain(node.right, targetOp);
+    }
+    return false;
+  }
+
+  function formatHighlightTokens(node, groupMap, isRoot) {
+    if (node.type === 'num') {
+      if (groupMap.has(node)) {
+        return [{ text: node.text, group: groupMap.get(node) }];
+      }
+      return [{ text: node.text }];
+    }
+    let tokens;
+    if (node.type === 'sqrt') {
+      const innerVal = evalAst(node.arg);
+      const argIsBin = node.arg.type === 'bin';
+      const isNeg = innerVal && innerVal.n < 0n;
+      const isFrac = innerVal && innerVal.d !== 1n;
+      const wrap = argIsBin || isNeg || isFrac || node.arg.type === 'sq';
+      const inner = formatHighlightTokens(node.arg, groupMap, false);
+      tokens = wrap
+        ? [{ text: '\u221a(' }].concat(inner, [{ text: ')' }])
+        : [{ text: '\u221a' }].concat(inner);
+    } else if (node.type === 'sq') {
+      const innerVal = node.arg.type === 'num' ? node.arg.val : null;
+      const isLitNegOrFrac = !!(innerVal && (innerVal.n < 0n || innerVal.d !== 1n));
+      const wrap = node.arg.type !== 'num' || isLitNegOrFrac;
+      const inner = formatHighlightTokens(node.arg, groupMap, false);
+      tokens = wrap
+        ? [{ text: '(' }].concat(inner, [{ text: ')\u00b2' }])
+        : inner.concat([{ text: '\u00b2' }]);
+    } else {
+      const [leftNode, rightNode] = node.keepOrder ? [node.left, node.right] : orderBinaryChildren(node);
+      const myPrec = precedence(node);
+      let lToks = formatHighlightTokens(leftNode, groupMap, false);
+      let rToks = formatHighlightTokens(rightNode, groupMap, false);
+      const lPrec = precedence(leftNode);
+      const rPrec = precedence(rightNode);
+      const lVal = leftNode.type === 'num' ? leftNode.val : null;
+      const rVal = rightNode.type === 'num' ? rightNode.val : null;
+      const lWrapLit = !!(lVal && ((lVal.d !== 1n && (node.op === '*' || node.op === '/')) || (lVal.n < 0n && (node.op === '*' || node.op === '/'))));
+      const rWrapLit = !!(rVal && ((rVal.d !== 1n && (node.op === '*' || node.op === '/')) || rVal.n < 0n));
+      if (lPrec < myPrec || lWrapLit) lToks = [{ text: '(' }].concat(lToks, [{ text: ')' }]);
+      if (rPrec < myPrec || rWrapLit || (rPrec === myPrec && (node.op === '-' || node.op === '/')) || (node.op === '/' && rightNode.type === 'bin' && (rightNode.op === '*' || rightNode.op === '/'))) {
+        rToks = [{ text: '(' }].concat(rToks, [{ text: ')' }]);
+      }
+      const opSym = node.op === '+' ? '+'
+        : node.op === '-' ? MINUS_SIGN
+        : node.op === '*' ? MULT_SIGN
+        : DIV_SIGN;
+      tokens = lToks.concat([{ text: ` ${opSym} ` }], rToks);
+    }
+
+    if (!isRoot && groupMap.has(node)) {
+      return [{ group: groupMap.get(node), children: tokens }];
+    }
+    return tokens;
+  }
+
+  function replaceNodesWithValues(node, targets, groupMap) {
+    if (targets.has(node)) {
+      const v = evalAst(node);
+      const raw = Rat.toString(v);
+      const leaf = { type: 'num', text: raw, val: v };
+      if (groupMap.has(node)) groupMap.set(leaf, groupMap.get(node));
+      return { node: leaf, changed: true };
+    }
+    if (node.type === 'num') return { node, changed: false };
+    if (node.type === 'sq' || node.type === 'sqrt') {
+      const sub = replaceNodesWithValues(node.arg, targets, groupMap);
+      if (!sub.changed) return { node, changed: false };
+      const cloned = node.consumesTwo
+        ? { type: node.type, arg: sub.node, consumesTwo: true }
+        : { type: node.type, arg: sub.node };
+      if (groupMap.has(node)) groupMap.set(cloned, groupMap.get(node));
+      return { node: cloned, changed: true };
+    }
+    const [orderedL, orderedR] = node.keepOrder ? [node.left, node.right] : orderBinaryChildren(node);
+    const lRes = replaceNodesWithValues(orderedL, targets, groupMap);
+    const rRes = replaceNodesWithValues(orderedR, targets, groupMap);
+    if (!lRes.changed && !rRes.changed) return { node, changed: false };
+    const cloned = { type: 'bin', op: node.op, left: lRes.node, right: rRes.node, keepOrder: true };
+    if (groupMap.has(node)) groupMap.set(cloned, groupMap.get(node));
+    return { node: cloned, changed: true };
+  }
+
+  function collectInnermostOpNodes(node, isRoot, out) {
+    if (!node || node.type === 'num') return;
+    if (node.type === 'sq' || node.type === 'sqrt') {
+      if (node.arg.type === 'num') {
+        if (!isRoot) out.push(node);
+      } else {
+        collectInnermostOpNodes(node.arg, false, out);
+      }
+      return;
+    }
+    const [leftNode, rightNode] = node.keepOrder ? [node.left, node.right] : orderBinaryChildren(node);
+    if (leftNode.type === 'num' && rightNode.type === 'num') {
+      if (!isRoot) out.push(node);
+      return;
+    }
+    collectInnermostOpNodes(leftNode, false, out);
+    collectInnermostOpNodes(rightNode, false, out);
+  }
+
+  function buildHighlightPlan(ast) {
+    if (!ast || ast.type === 'num') return null;
+    if (countOperations(ast) <= 1) return null;
+    if (isPureFlatChain(ast, '+') || isPureFlatChain(ast, '*')) return null;
+
+    // Step 1: innermost non-root groups on original AST
+    const stage1Targets = [];
+    collectInnermostOpNodes(ast, true, stage1Targets);
+    if (stage1Targets.length === 0) return null;
+
+    const groupMap = new Map();
+    const targetSet1 = new Set();
+    let nextGroup = 0;
+    for (let i = 0; i < stage1Targets.length && i < 3; i += 1) {
+      const target = stage1Targets[i];
+      groupMap.set(target, nextGroup);
+      targetSet1.add(target);
+      nextGroup = (nextGroup + 1) % 3;
+    }
+
+    const mainTokens = formatHighlightTokens(ast, groupMap, true);
+    const steps = [];
+
+    // Produce reduced AST after step 1 (keeping parent node group colors when step 2 exists)
+    const r1 = replaceNodesWithValues(ast, targetSet1, groupMap);
+    if (!r1.changed) return null;
+
+    const step1Ast = r1.node;
+    const opsAfter1 = countOperations(step1Ast);
+    const stage2Targets = [];
+    if (opsAfter1 > 1) {
+      collectInnermostOpNodes(step1Ast, true, stage2Targets);
+    }
+
+    if (stage2Targets.length > 0 && opsAfter1 > 1) {
+      // Only show up to 2 reduced steps cleanly
+      const targetSet2 = new Set();
+      const s2GroupMap = new Map();
+      // Preserve stage1 result pill colors so user traces [1 ÷ 9] -> [1/9]
+      for (const [k, v] of groupMap.entries()) s2GroupMap.set(k, v);
+      for (let i = 0; i < stage2Targets.length && i < 2; i += 1) {
+        const t = stage2Targets[i];
+        if (!s2GroupMap.has(t)) {
+          s2GroupMap.set(t, nextGroup);
+          nextGroup = (nextGroup + 1) % 3;
+        }
+        targetSet2.add(t);
+      }
+      steps.push(formatHighlightTokens(step1Ast, s2GroupMap, true));
+
+      const r2 = replaceNodesWithValues(step1Ast, targetSet2, s2GroupMap);
+      if (r2.changed && countOperations(r2.node) >= 1) {
+        steps.push(formatHighlightTokens(r2.node, s2GroupMap, true));
+      }
+    } else {
+      steps.push(formatHighlightTokens(step1Ast, groupMap, true));
+    }
+
+    return {
+      mainTokens,
+      steps
+    };
+  }
+
   function countInversions(seq) {
     let inv = 0;
     for (let i = 0; i < seq.length; i += 1) {
@@ -460,23 +651,27 @@
     return 'L1';
   }
 
+  function computeArithTier(meta) {
+    if (meta.fractionCount > 0) return 4;
+    if (meta.negativeCount > 0) return 3;
+    if (meta.divCount > 0) return 2;
+    if (meta.mulCount > 0) return 1;
+    return 0;
+  }
+
   function compareCandidates(a, b) {
     if (a.ruleTier !== b.ruleTier) return a.ruleTier - b.ruleTier;
     if (a.unaryCount !== b.unaryCount) return a.unaryCount - b.unaryCount;
     if (a.usesFreeConcat !== b.usesFreeConcat) return a.usesFreeConcat - b.usesFreeConcat;
     if (a.concatCount !== b.concatCount) return a.concatCount - b.concatCount;
-    // Intuitive ranking: integer & non-negative intermediate steps strictly ahead of fractions/negatives
-    const aHasFrac = a.fractionCount > 0 ? 1 : 0;
-    const bHasFrac = b.fractionCount > 0 ? 1 : 0;
-    if (aHasFrac !== bHasFrac) return aHasFrac - bHasFrac;
+    // Explicit arithmetic tier ordering: (+−) < (+−×) < (int ÷) < (negative) < (fraction)
+    if (a.arithTier !== b.arithTier) return a.arithTier - b.arithTier;
     if (a.fractionCount !== b.fractionCount) return a.fractionCount - b.fractionCount;
-    const aHasNeg = a.negativeCount > 0 ? 1 : 0;
-    const bHasNeg = b.negativeCount > 0 ? 1 : 0;
-    if (aHasNeg !== bHasNeg) return aHasNeg - bHasNeg;
     if (a.negativeCount !== b.negativeCount) return a.negativeCount - b.negativeCount;
     if (a.trivialUnaryCount !== b.trivialUnaryCount) return a.trivialUnaryCount - b.trivialUnaryCount;
     if (a.divCount !== b.divCount) return a.divCount - b.divCount;
     if (a.parens !== b.parens) return a.parens - b.parens;
+    if (a.mulCount !== b.mulCount) return a.mulCount - b.mulCount;
     if (a.complexity !== b.complexity) return a.complexity - b.complexity;
     if (a.expr.length !== b.expr.length) return a.expr.length - b.expr.length;
     if (a.inversions !== b.inversions) return a.inversions - b.inversions;
@@ -489,16 +684,12 @@
     if (a.unaryCount !== b.unaryCount) return a.unaryCount - b.unaryCount;
     if (a.usesFreeConcat !== b.usesFreeConcat) return a.usesFreeConcat - b.usesFreeConcat;
     if (a.concatCount !== b.concatCount) return a.concatCount - b.concatCount;
-    const aHasFrac = a.fractionCount > 0 ? 1 : 0;
-    const bHasFrac = b.fractionCount > 0 ? 1 : 0;
-    if (aHasFrac !== bHasFrac) return aHasFrac - bHasFrac;
+    if (a.arithTier !== b.arithTier) return a.arithTier - b.arithTier;
     if (a.fractionCount !== b.fractionCount) return a.fractionCount - b.fractionCount;
-    const aHasNeg = a.negativeCount > 0 ? 1 : 0;
-    const bHasNeg = b.negativeCount > 0 ? 1 : 0;
-    if (aHasNeg !== bHasNeg) return aHasNeg - bHasNeg;
     if (a.negativeCount !== b.negativeCount) return a.negativeCount - b.negativeCount;
     if (a.trivialUnaryCount !== b.trivialUnaryCount) return a.trivialUnaryCount - b.trivialUnaryCount;
     if (a.divCount !== b.divCount) return a.divCount - b.divCount;
+    if (a.mulCount !== b.mulCount) return a.mulCount - b.mulCount;
     if (a.complexity !== b.complexity) return a.complexity - b.complexity;
     if (a.inversions !== b.inversions) return a.inversions - b.inversions;
     return 0;
@@ -715,6 +906,40 @@
     return false;
   }
 
+  // Fast check for non-negative integer (+, -, *) L1 solvability (no division, no negative intermediates)
+  function checkBasicL1Exists(digits) {
+    const n = digits.length;
+    const totalMasks = 1 << n;
+    const fullMask = totalMasks - 1;
+    const dp = new Array(totalMasks);
+    for (let m = 0; m < totalMasks; m += 1) dp[m] = new Set();
+    for (let i = 0; i < n; i += 1) dp[1 << i].add(Number(digits[i]));
+
+    for (let mask = 1; mask < totalMasks; mask += 1) {
+      const out = dp[mask];
+      let sub = (mask - 1) & mask;
+      while (sub > 0) {
+        const other = mask ^ sub;
+        if (sub < other) {
+          const s1 = dp[sub];
+          const s2 = dp[other];
+          if (s1.size > 0 && s2.size > 0) {
+            for (const a of s1) {
+              for (const b of s2) {
+                out.add(a + b);
+                if (a >= b) out.add(a - b);
+                else out.add(b - a);
+                out.add(a * b);
+              }
+            }
+          }
+        }
+        sub = (sub - 1) & mask;
+      }
+    }
+    return dp[fullMask].has(10);
+  }
+
   function checkSolvability(digitsInput, rulesInput) {
     const start = nowMs();
     const norm = normalizeInput(digitsInput);
@@ -723,12 +948,47 @@
     }
     const digits = norm.digits;
     const rules = normalizeRules(rulesInput);
+    const extEnabled = hasExtensions(rules);
+
+    if (!extEnabled) {
+      // Pure arithmetic mode: green = (+−× integer >= 0), yellow = (÷ / negative / fraction), red = unsolved
+      if (checkBasicL1Exists(digits)) {
+        return {
+          solvable: true,
+          shallowestStage: 'L1',
+          subTier: 'basic',
+          signalMode: 'arithmetic',
+          signal: 'green',
+          elapsedMs: nowMs() - start
+        };
+      }
+      if (checkStageExists(digits, 'none', false, 'off')) {
+        return {
+          solvable: true,
+          shallowestStage: 'L1',
+          subTier: 'advanced',
+          signalMode: 'arithmetic',
+          signal: 'yellow',
+          elapsedMs: nowMs() - start
+        };
+      }
+      return {
+        solvable: false,
+        shallowestStage: null,
+        subTier: null,
+        signalMode: 'arithmetic',
+        signal: 'red',
+        elapsedMs: nowMs() - start
+      };
+    }
 
     // L1: basic arithmetic
     if (checkStageExists(digits, 'none', false, 'off')) {
       return {
         solvable: true,
         shallowestStage: 'L1',
+        subTier: null,
+        signalMode: 'extension',
         signal: 'green',
         elapsedMs: nowMs() - start
       };
@@ -740,6 +1000,8 @@
         return {
           solvable: true,
           shallowestStage: 'L2',
+          subTier: null,
+          signalMode: 'extension',
           signal: 'yellow',
           elapsedMs: nowMs() - start
         };
@@ -752,6 +1014,8 @@
         return {
           solvable: true,
           shallowestStage: 'L3',
+          subTier: null,
+          signalMode: 'extension',
           signal: 'yellow',
           elapsedMs: nowMs() - start
         };
@@ -761,6 +1025,8 @@
     return {
       solvable: false,
       shallowestStage: null,
+      subTier: null,
+      signalMode: 'extension',
       signal: 'red',
       elapsedMs: nowMs() - start
     };
@@ -786,9 +1052,11 @@
       fractionCount: 0,
       negativeCount: 0,
       divCount: 0,
+      mulCount: 0,
       trivialUnaryCount: 0,
       complexity: 0
     };
+    meta.arithTier = 0;
     meta.ruleTier = classifyRuleTier(meta);
     return meta;
   }
@@ -818,9 +1086,11 @@
       fractionCount: left.fractionCount + right.fractionCount + (val && val.d !== 1n ? 1 : 0),
       negativeCount: left.negativeCount + right.negativeCount + (val && val.n < 0n ? 1 : 0),
       divCount: left.divCount + right.divCount + (op === '/' ? 1 : 0),
+      mulCount: left.mulCount + right.mulCount + (op === '*' ? 1 : 0),
       trivialUnaryCount: left.trivialUnaryCount + right.trivialUnaryCount,
       complexity
     };
+    meta.arithTier = computeArithTier(meta);
     meta.ruleTier = classifyRuleTier(meta);
     return meta;
   }
@@ -849,9 +1119,11 @@
       fractionCount: arg.fractionCount + (val && val.d !== 1n ? 1 : 0),
       negativeCount: arg.negativeCount + (val && val.n < 0n ? 1 : 0),
       divCount: arg.divCount,
+      mulCount: arg.mulCount,
       trivialUnaryCount: arg.trivialUnaryCount + (isTrivialUnaryArg(arg.val) ? 1 : 0),
       complexity
     };
+    meta.arithTier = computeArithTier(meta);
     meta.ruleTier = classifyRuleTier(meta);
     return meta;
   }
@@ -865,6 +1137,7 @@
       canonicalKey: st.canon,
       minStage,
       ruleTier: st.ruleTier,
+      arithTier: st.arithTier,
       unaryCount: st.unaryCount,
       usesAdjConcat: st.usesAdjConcat === 1,
       usesFreeConcat: st.usesFreeConcat === 1,
@@ -874,6 +1147,7 @@
       fractionCount: st.fractionCount,
       negativeCount: st.negativeCount,
       divCount: st.divCount,
+      mulCount: st.mulCount,
       trivialUnaryCount: st.trivialUnaryCount,
       isTrivialConcat: st.ast.type === 'num' && st.ast.text === '10',
       complexity: st.complexity,
@@ -882,10 +1156,23 @@
     };
   }
 
-  // Sampling helper: collects genuine partial & full-miss expressions without faking
+  function detectNotableTag(ast) {
+    if (!ast) return null;
+    if (ast.type === 'sqrt') return 'sqrt';
+    if (ast.type === 'sq') return 'sq';
+    if (ast.type === 'num' && ast.text.length >= 2) return 'concat';
+    if (ast.type === 'bin') {
+      if (ast.op === '/') return 'div';
+      if (ast.op === '*') return 'mul';
+    }
+    return null;
+  }
+
+  // Sampling helper: selects genuine diverse partials & near-10 full misses without faking
   function createStageSampler(stage, maxPartial, maxFullMiss) {
     const partials = [];
-    const fullMisses = [];
+    const closeMisses = [];
+    const farMisses = [];
     const seenPartialExpr = new Set();
     const seenMissExpr = new Set();
     let partialSeen = 0;
@@ -896,32 +1183,42 @@
         if (isFull) {
           if (Rat.isTen(val)) return;
           missSeen += 1;
-          if (fullMisses.length >= maxFullMiss) {
-            // Deterministic stride replacement to cover later masks/ops naturally
-            if (missSeen % 17 !== 0) return;
+          const diff = val.n - 10n * val.d;
+          const absDiff = diff < 0n ? -diff : diff;
+          const isClose = absDiff <= 3n * val.d && val.d <= 4n;
+          if (isClose) {
+            if (closeMisses.length >= maxFullMiss) return;
+            const expr = formatExpression(ast);
+            if (seenMissExpr.has(expr)) return;
+            seenMissExpr.add(expr);
+            closeMisses.push({ stage, expr, valueText: Rat.toString(val), isFull: true, isHit: false, isClose: true, notable: detectNotableTag(ast) });
+          } else {
+            if (closeMisses.length >= maxFullMiss) return;
+            if (farMisses.length >= maxFullMiss && missSeen % 19 !== 0) return;
+            const expr = formatExpression(ast);
+            if (seenMissExpr.has(expr)) return;
+            seenMissExpr.add(expr);
+            const item = { stage, expr, valueText: Rat.toString(val), isFull: true, isHit: false, isClose: false, notable: detectNotableTag(ast) };
+            if (farMisses.length < maxFullMiss) farMisses.push(item);
+            else farMisses[missSeen % maxFullMiss] = item;
           }
-          const expr = formatExpression(ast);
-          if (seenMissExpr.has(expr)) return;
-          seenMissExpr.add(expr);
-          const item = { stage, expr, valueText: Rat.toString(val), isFull: true, isHit: false };
-          if (fullMisses.length < maxFullMiss) fullMisses.push(item);
-          else fullMisses[missSeen % maxFullMiss] = item;
         } else {
           if (ast.type === 'num') return;
           partialSeen += 1;
-          if (partials.length >= maxPartial) {
-            if (partialSeen % 13 !== 0) return;
-          }
+          if (partials.length >= maxPartial && partialSeen % 13 !== 0) return;
+          const notable = detectNotableTag(ast);
+          if (partials.length >= maxPartial && !notable) return;
           const expr = formatExpression(ast);
           if (seenPartialExpr.has(expr)) return;
           seenPartialExpr.add(expr);
-          const item = { stage, expr, valueText: Rat.toString(val), isFull: false, isHit: false };
+          const item = { stage, expr, valueText: Rat.toString(val), isFull: false, isHit: false, isClose: false, notable };
           if (partials.length < maxPartial) partials.push(item);
           else partials[partialSeen % maxPartial] = item;
         }
       },
       flush() {
-        return partials.concat(fullMisses);
+        const misses = closeMisses.concat(farMisses).slice(0, maxFullMiss);
+        return partials.concat(misses);
       }
     };
   }
@@ -1277,6 +1574,8 @@
           expr: sp.expr,
           valueText: sp.valueText,
           isFull: sp.isFull,
+          isClose: !!sp.isClose,
+          notable: sp.notable || null,
           isHit: false
         });
       }
@@ -1288,6 +1587,8 @@
           expr: info.hitSample.expr,
           valueText: '10',
           isFull: true,
+          isClose: false,
+          notable: null,
           isHit: true
         });
       }
@@ -1331,7 +1632,7 @@
     const signal = opts.signal || null;
     const onEvent = opts.onEvent;
     const chunkBudgetMs = typeof opts.chunkBudgetMs === 'number' && opts.chunkBudgetMs > 0 ? opts.chunkBudgetMs : 10;
-    const sampleLimitPerStage = opts.sampleLimitPerStage || 14;
+    const sampleLimitPerStage = opts.sampleLimitPerStage || 10;
     const stages = getEnabledStages(rules);
 
     const totalStart = nowMs();
@@ -1376,6 +1677,8 @@
           expr: sp.expr,
           valueText: sp.valueText,
           isFull: sp.isFull,
+          isClose: !!sp.isClose,
+          notable: sp.notable || null,
           isHit: false
         });
       }
@@ -1387,6 +1690,8 @@
           expr: info.hitSample.expr,
           valueText: '10',
           isFull: true,
+          isClose: false,
+          notable: null,
           isHit: true
         });
       }
@@ -1426,36 +1731,34 @@
     return list;
   }
 
-  function hasEasyL1Solution(digits, minCount) {
-    const res = solveSync(digits, { concat: 'none', allowSqrt: false, squareMode: 'off' }, { mode: 'representative' });
-    if (!res.solved) return false;
-    const l1 = res.solutionsByStage.L1;
-    if (l1.length < minCount) return false;
-    return l1.some((s) => s.fractionCount === 0 && s.negativeCount === 0 && s.divCount === 0);
-  }
-
-  function isHardProblem(digits, digitCount, rules) {
-    const l1 = solveSync(digits, { concat: 'none', allowSqrt: false, squareMode: 'off' }, { mode: 'representative' });
-    if (!l1.solved) {
-      // Extension-only (L2/L3) solvable under current rules
-      return checkSolvability(digits, rules).solvable;
-    }
-    if (digitCount === 2) {
-      // Prefer extension-only when extensions are enabled
-      return false;
-    }
-    const best = l1.representative;
-    const fewThreshold = digitCount === 4 ? 2 : 1;
-    if (l1.solutionsByStage.L1.length <= fewThreshold) return true;
-    return best.fractionCount > 0 || best.negativeCount > 0 || best.divCount > 0;
-  }
-
   function matchesDifficulty(digits, digitCount, difficulty, rules) {
     if (difficulty === 'any') return true;
-    if (difficulty === 'normal') return checkStageExists(digits, 'none', false, 'off');
-    if (difficulty === 'easy') return hasEasyL1Solution(digits, digitCount === 4 ? 4 : 1);
-    if (difficulty === 'hard') return isHardProblem(digits, digitCount, rules);
-    return checkStageExists(digits, 'none', false, 'off');
+    const res = solveSync(digits, rules, { mode: 'representative' });
+    if (!res.solved || !res.representative) return false;
+    const rep = res.representative;
+    const shallowCount = res.solutionsByStage[rep.minStage].length;
+    const extEnabled = hasExtensions(rules);
+
+    if (!extEnabled) {
+      if (difficulty === 'easy') return rep.arithTier === 0;
+      if (difficulty === 'normal') return rep.arithTier === 1 && (digitCount !== 4 || shallowCount >= 3);
+      if (difficulty === 'hard') return rep.arithTier >= 2 || (digitCount === 4 && shallowCount <= 2 && rep.arithTier >= 1);
+      return true;
+    }
+
+    if (difficulty === 'easy') {
+      return rep.minStage === 'L1' && rep.arithTier === 0;
+    }
+    if (difficulty === 'normal') {
+      if (rep.minStage === 'L1' && rep.arithTier === 0) return false;
+      if (rep.arithTier >= 2) return false;
+      if (rep.minStage === 'L1' && digitCount === 4) return shallowCount >= 3;
+      return true;
+    }
+    if (difficulty === 'hard') {
+      return rep.arithTier >= 2 || (shallowCount <= 2 && !(rep.minStage === 'L1' && rep.arithTier === 0));
+    }
+    return true;
   }
 
   function generateRandomProblem(options) {
@@ -1488,21 +1791,24 @@
       if (pool.length === 0 && difficulty === 'hard') {
         pool = getTwoDigitPool('normal', rules);
       }
+      if (pool.length === 0) {
+        pool = getTwoDigitPool('easy', rules);
+      }
       const filtered = previousDigits ? pool.filter((d) => d !== previousDigits) : pool;
       const list = filtered.length ? filtered : pool;
       if (list.length > 0) {
         const idx = Math.floor(rng() * list.length) % list.length;
-        return { digits: list[idx], digitCount: 2, difficulty, isL1Guaranteed: difficulty === 'easy' || difficulty === 'normal' };
+        return { digits: list[idx], digitCount: 2, difficulty, isL1Guaranteed: !hasExtensions(rules) };
       }
       return { digits: '46', digitCount: 2, difficulty, isL1Guaranteed: true };
     }
 
     // 3 or 4 digits: bounded rejection sampling + deterministic linear fallback
-    for (let attempt = 0; attempt < 128; attempt += 1) {
+    for (let attempt = 0; attempt < 160; attempt += 1) {
       const candidate = String(minVal + (Math.floor(rng() * span) % span));
       if (candidate === previousDigits) continue;
       if (matchesDifficulty(candidate, digitCount, difficulty, rules)) {
-        return { digits: candidate, digitCount, difficulty, isL1Guaranteed: difficulty === 'easy' || difficulty === 'normal' };
+        return { digits: candidate, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
       }
     }
 
@@ -1511,7 +1817,7 @@
       const candidate = String(minVal + ((startOffset + i) % span));
       if (candidate === previousDigits) continue;
       if (matchesDifficulty(candidate, digitCount, difficulty, rules)) {
-        return { digits: candidate, digitCount, difficulty, isL1Guaranteed: difficulty === 'easy' || difficulty === 'normal' };
+        return { digits: candidate, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
       }
     }
 
@@ -1529,13 +1835,17 @@
     Rat,
     normalizeInput,
     normalizeRules,
+    hasExtensions,
     getEnabledStages,
     getStageLabel,
+    getSubStageLabel,
     evalAst,
     canonicalKey,
     formatExpression,
     formatBreakdown,
+    buildHighlightPlan,
     compareSolutions: compareCandidates,
+    checkBasicL1Exists,
     checkSolvability,
     solveSync,
     solveAsync,
