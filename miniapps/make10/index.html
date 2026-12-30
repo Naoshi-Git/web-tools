@@ -20,14 +20,14 @@
   <meta property="og:type" content="website" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preload" href="../../shared/apps.json?v=3.5.6" as="fetch" crossorigin>
+  <link rel="preload" href="../../shared/apps.json?v=3.5.7" as="fetch" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap"></noscript>
-  <script src="../../shared/t3-boot.js?v=3.5.6"></script>
-  <link rel="stylesheet" href="../../shared/t3-ui.css?v=3.5.6">
-  <link rel="stylesheet" href="./style.css?v=3.5.6">
+  <script src="../../shared/t3-boot.js?v=3.5.7"></script>
+  <link rel="stylesheet" href="../../shared/t3-ui.css?v=3.5.7">
+  <link rel="stylesheet" href="./style.css?v=3.5.7">
 </head>
-<body data-app-name="Make 10" data-app-version="3.5.6">
+<body data-app-name="Make 10" data-app-version="3.5.7">
   <a class="t3-skip-link" href="#t3-main-content">メインコンテンツへスキップ</a>
   <div class="t3-shell">
     <aside class="t3-sidebar" id="t3-sidebar" data-t3-sidebar data-t3-preload-fallback="true" data-active-app="make10" data-base-path="../../" aria-label="ツールナビゲーション"></aside>
@@ -43,7 +43,7 @@
             <span class="t3-breadcrumb-sep">/</span>
             <a href="../index.html">Mini Apps</a>
             <span class="t3-breadcrumb-sep">/</span>
-            <span class="t3-breadcrumb-current">Make 10</span>
+            <span class="t3-breadcrumb-current" id="m10BreadcrumbTitle">Make 10</span>
           </nav>
         </div>
         <div class="t3-topbar-right">
@@ -359,6 +359,22 @@
 
         <div class="t3-pop-row">
           <span class="t3-pop-row-label">
+            <svg class="m10-pop-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></svg>
+            <label for="m10TargetInput">目標</label>
+            <span class="m10-beta-tag" title="ベータ機能">β</span>
+          </span>
+          <div class="t3-pop-ctrl">
+            <div class="m10-target-ctrl" id="m10TargetPresetGroup" role="group" aria-label="目標値">
+              <button type="button" class="m10-target-btn active" data-target-preset="10" aria-pressed="true">10</button>
+              <button type="button" class="m10-target-btn" data-target-preset="12" aria-pressed="false">12</button>
+              <button type="button" class="m10-target-btn" data-target-preset="24" aria-pressed="false">24</button>
+              <input type="text" id="m10TargetInput" class="m10-target-input" inputmode="numeric" pattern="[0-9]*" maxlength="3" value="10" autocomplete="off" aria-label="任意の目標値（1〜999）" title="1〜999の整数">
+            </div>
+          </div>
+        </div>
+
+        <div class="t3-pop-row">
+          <span class="t3-pop-row-label">
             <svg class="m10-pop-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="9"/><line x1="3" y1="6" x2="9" y2="6"/><line x1="15" y1="6" x2="21" y2="6"/><line x1="3.5" y1="15.5" x2="8.5" y2="20.5"/><line x1="8.5" y1="15.5" x2="3.5" y2="20.5"/><line x1="15" y1="18" x2="21" y2="18"/><circle cx="18" cy="14.5" r="0.8" fill="currentColor" stroke="none"/><circle cx="18" cy="21.5" r="0.8" fill="currentColor" stroke="none"/></svg>
             <span id="m10ArithOpsLabel">四則</span>
           </span>
@@ -528,7 +544,7 @@
         <div class="m10-help-block">
           <h3>ルール</h3>
           <ul>
-            <li>2〜4桁を各1回使い、厳密に10を作ります（先頭0保持、ゼロ除算禁止）。</li>
+            <li>2〜4桁を各1回使い、厳密に目標値（既定10。設定の「目標 β」から12・24や1〜999の任意整数へ切替可）を作ります（先頭0保持、ゼロ除算禁止）。</li>
             <li>既定は整数範囲の四則演算（+ − × ÷、途中分数OFF）です。設定で + − × ÷ の個別ON/OFF、途中分数、連結・二乗（2消費/記号）・平方根を切り替えられます。</li>
             <li>手入力で解なし時は、設定を変えずにその場限りで「拡張で探す」も使えます。</li>
           </ul>
@@ -547,11 +563,11 @@
         </div>
         <div class="m10-help-block">
           <h3>ヒント</h3>
-          <p>電球ボタンから、使う記号 → 目標の形（□ = 10）→ 最初の一歩 の最大3段階で少しずつ確認できます。設定からボタン表示を切り替えられます。</p>
+          <p>電球ボタンから、使う記号 → 目標の形（□ = 目標値）→ 最初の一歩 の最大3段階で少しずつ確認できます。設定からボタン表示を切り替えられます。</p>
         </div>
         <div class="m10-help-block">
           <h3>ブロック操作と履歴</h3>
-          <p>4マスボタンで数字ブロックを「数字 → 記号 → 数字」の順に組み合わせて10を試せます（√・x² は選択した1枚に適用）。計算後のブロックは自動で選択状態になるため続けて操作でき、別のブロックをタップすれば切り替えられます。ランダム出題時はプレート上にストップウォッチが表示され（設定でOFF可）、右上の時計ボタンから最近の出題・入力とクリアタイムを見返して復元できます。</p>
+          <p>4マスボタンで数字ブロックを「数字 → 記号 → 数字」の順に組み合わせて目標値を試せます（√・x² は選択した1枚に適用）。計算後のブロックは自動で選択状態になるため続けて操作でき、別のブロックをタップすれば切り替えられます。ランダム出題時はプレート上にストップウォッチが表示され（設定でOFF可）、右上の時計ボタンから最近の出題・入力とクリアタイムを見返して復元できます。</p>
         </div>
       </div>
       <div class="t3-modal-foot">
@@ -662,9 +678,9 @@
     </div>
   </div>
 
-  <script src="../../shared/t3-ui.js?v=3.5.6"></script>
-  <script src="./solver.js?v=3.5.6"></script>
-  <script src="./play.js?v=3.5.6"></script>
-  <script src="./app.js?v=3.5.6"></script>
+  <script src="../../shared/t3-ui.js?v=3.5.7"></script>
+  <script src="./solver.js?v=3.5.7"></script>
+  <script src="./play.js?v=3.5.7"></script>
+  <script src="./app.js?v=3.5.7"></script>
 </body>
 </html>

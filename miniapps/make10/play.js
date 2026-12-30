@@ -1,10 +1,10 @@
-/* Make 10 Interactive Play & History Engine v3.5.6
+/* Make 10 Interactive Play & History Engine v3.5.7
  * Classic JS IIFE — works in browser (window.Make10Play) and Node (module.exports).
  */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.6';
+  const APP_VERSION = '3.5.7';
   const HISTORY_KEY = 'make10:history:v1';
   const MAX_HISTORY = 40;
   const MAX_CHRONO_MS = 5999990; // 99:59.99
@@ -35,8 +35,7 @@
   });
 
   function rulesKey(rulesInput) {
-    const r = Solver.normalizeRules(rulesInput);
-    return `${r.concat}|${r.allowSqrt ? 1 : 0}|${r.squareMode}|${r.allowFractions ? 1 : 0}|${r.allowAdd ? 1 : 0}${r.allowSub ? 1 : 0}${r.allowMul ? 1 : 0}${r.allowDiv ? 1 : 0}`;
+    return Solver.rulesKey(rulesInput);
   }
 
   function opSymbol(op) {
@@ -222,11 +221,12 @@
   function evaluateOutcome(session) {
     if (!session || session.blocks.length !== 1) return null;
     const b = session.blocks[0];
+    const target = session.rules.target;
     const expr = Solver.formatExpression(b.ast);
-    if (Rat.isTen(b.val)) {
+    if (Rat.isTarget(b.val, BigInt(target))) {
       return {
         status: 'solved',
-        valueText: '10',
+        valueText: String(target),
         expr,
         canonicalKey: Solver.canonicalKey(b.ast),
         ast: b.ast,
@@ -529,6 +529,7 @@
   function normalizeHistoryRules(raw) {
     const r = Solver.normalizeRules(raw);
     return {
+      target: r.target,
       concat: r.concat,
       allowSqrt: r.allowSqrt,
       squareMode: r.squareMode,

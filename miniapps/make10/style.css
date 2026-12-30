@@ -1,4 +1,4 @@
-/* Make 10 Mini App v3.5.6 */
+/* Make 10 Mini App v3.5.7 */
 @layer app {
   .m10-scroll {
     padding: 20px 16px calc(48px + env(safe-area-inset-bottom, 0px));
@@ -1945,6 +1945,81 @@
     height: 13.5px;
     color: var(--t3-text-muted);
     flex-shrink: 0;
+  }
+
+  .m10-beta-tag {
+    font-family: var(--t3-font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--t3-text-muted);
+    letter-spacing: 0;
+  }
+
+  .m10-target-ctrl {
+    width: 152px;
+    display: grid;
+    grid-template-columns: repeat(3, 30px) minmax(0, 1fr);
+    gap: 3px;
+    padding: 2px;
+    border-radius: 9px;
+    background: var(--t3-surface-muted);
+    border: 1px solid var(--t3-border-subtle);
+  }
+
+  .m10-target-btn {
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--t3-text-secondary);
+    font-family: var(--t3-font-sans);
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background-color var(--t3-duration-fast) var(--t3-ease), color var(--t3-duration-fast) var(--t3-ease), box-shadow var(--t3-duration-fast) var(--t3-ease);
+  }
+
+  .m10-target-btn:hover:not(.active) {
+    color: var(--t3-text);
+  }
+
+  .m10-target-btn.active {
+    background: var(--t3-surface);
+    color: var(--t3-text);
+    font-weight: 600;
+    box-shadow: var(--t3-shadow-xs);
+  }
+
+  .m10-target-input {
+    width: 100%;
+    min-width: 0;
+    height: 28px;
+    padding: 0 2px;
+    border-radius: 6px;
+    border: 1px solid var(--t3-border);
+    background: var(--t3-surface);
+    color: var(--t3-text);
+    font-family: var(--t3-font-sans);
+    font-size: 16px; /* Prevents iOS Safari zoom on focus */
+    font-weight: 600;
+    line-height: 1;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+    transition: border-color var(--t3-duration-fast) var(--t3-ease);
+  }
+
+  .m10-target-input:focus,
+  .m10-target-input.is-custom {
+    border-color: var(--t3-accent);
   }
 
   .m10-op-toggles {

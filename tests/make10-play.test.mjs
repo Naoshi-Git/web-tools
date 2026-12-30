@@ -606,3 +606,46 @@ test('matchWithSolver recognizes conceptually equivalent solutions and History c
   adjList = Play.History.upsertEntry(adjList, { digits: '0011', rules: adj, source: 'manual', status: 'pending', timestamp: 200 });
   assert.equal(adjList.length, 2);
 });
+
+test('Custom targets (12, 24) work in Play outcomes, rulesKey backward compat, and History isolation', () => {
+  // Backward-compatible rulesKey
+  assert.equal(Play.rulesKey(Solver.DEFAULT_RULES), 'none|0|off|0|1111');
+  assert.equal(Play.rulesKey({ ...Solver.DEFAULT_RULES, target: 12 }), 'none|0|off|0|1111|t12');
+  assert.equal(Play.rulesKey({ ...Solver.DEFAULT_RULES, target: 24 }), 'none|0|off|0|1111|t24');
+
+  // Make 12 play: 3 * 4 = 12 (solved)
+  const rules12 = Object.assign({}, Solver.DEFAULT_RULES, { target: 12 });
+  let s = Play.createSession('34', rules12);
+  const r12 = Play.applyBinary(s, s.blocks[0].id, '*', s.blocks[1].id);
+  assert.equal(r12.ok, true);
+  assert.equal(r12.session.outcome.status, 'solved');
+  assert.equal(r12.session.outcome.valueText, '12');
+
+  // Make 12 play: 3 + 4 = 7 != 12 (not_ten)
+  let sMiss = Play.createSession('34', rules12);
+  const rMiss = Play.applyBinary(sMiss, sMiss.blocks[0].id, '+', sMiss.blocks[1].id);
+  assert.equal(rMiss.ok, true);
+  assert.equal(rMiss.session.outcome.status, 'not_ten');
+  assert.equal(rMiss.session.outcome.valueText, '7');
+
+  // Make 24 play: (1 + 2 + 3) * 4 = 24
+  const rules24 = Object.assign({}, Solver.DEFAULT_RULES, { target: 24 });
+  let s24 = Play.createSession('1234', rules24);
+  s24 = Play.applyBinary(s24, s24.blocks[0].id, '+', s24.blocks[1].id).session; // 3
+  s24 = Play.applyBinary(s24, s24.blocks[0].id, '+', s24.blocks[1].id).session; // 6
+  const r24 = Play.applyBinary(s24, s24.blocks[0].id, '*', s24.blocks[1].id); // 24
+  assert.equal(r24.ok, true);
+  assert.equal(r24.session.outcome.status, 'solved');
+  assert.equal(r24.session.outcome.valueText, '24');
+
+  // History isolates target=10 vs target=12 and preserves legacy entries without target field
+  let hist = [];
+  const legacyRules = { concat: 'none', allowSqrt: false, squareMode: 'off', allowFractions: false, allowAdd: true, allowSub: true, allowMul: true, allowDiv: true };
+  hist = Play.History.upsertEntry(hist, { digits: '1234', rules: legacyRules, source: 'manual', status: 'solved', expr: '1 + 2 + 3 + 4', stage: 'L1', timestamp: 100 });
+  hist = Play.History.upsertEntry(hist, { digits: '1234', rules: rules12, source: 'manual', status: 'solved', expr: '(1 + 2) × 4', stage: 'L1', timestamp: 200 });
+  assert.equal(hist.length, 2);
+  const e10 = hist.find((e) => e.rules.target === 10);
+  const e12 = hist.find((e) => e.rules.target === 12);
+  assert.ok(e10 && e10.id === '1234::none|0|off|0|1111');
+  assert.ok(e12 && e12.id === '1234::none|0|off|0|1111|t12');
+});

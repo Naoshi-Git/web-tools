@@ -20,6 +20,7 @@ function flattenTokens(tokens) {
 
 test('DEFAULT_RULES is integer pure arithmetic (all 4 ops ON, fractions OFF, extensions OFF)', () => {
   assert.deepEqual(Solver.DEFAULT_RULES, {
+    target: 10,
     concat: 'none',
     allowSqrt: false,
     squareMode: 'off',
@@ -598,4 +599,93 @@ test('Permutation-invariant representative selection and difficulty scoring pref
   assert.equal(r5777.representative.expr, '(7 + 7) ÷ 7 × 5');
   const r458 = Solver.solveSync('458', Solver.DEFAULT_RULES, { mode: 'representative' });
   assert.equal(r458.representative.expr, '8 ÷ 4 × 5');
+});
+
+test('Custom targets (12, 24, 15, 17, 1, 100) work consistently across solver, solvability, hints, invariance, and random sampling', () => {
+  // normalizeTarget boundary cases
+  assert.equal(Solver.normalizeTarget(undefined), 10);
+  assert.equal(Solver.normalizeTarget(null), 10);
+  assert.equal(Solver.normalizeTarget(''), 10);
+  assert.equal(Solver.normalizeTarget('0'), 10);
+  assert.equal(Solver.normalizeTarget('-5'), 10);
+  assert.equal(Solver.normalizeTarget('1000'), 10);
+  assert.equal(Solver.normalizeTarget('abc'), 10);
+  assert.equal(Solver.normalizeTarget('１２'), 12);
+  assert.equal(Solver.normalizeTarget(24), 24);
+  assert.equal(Solver.normalizeTarget('1'), 1);
+  assert.equal(Solver.normalizeTarget('999'), 999);
+
+  // rulesKey backward compatibility
+  const k10 = Solver.rulesKey(Solver.DEFAULT_RULES);
+  assert.equal(k10, 'none|0|off|0|1111');
+  assert.equal(Solver.rulesKey({ ...Solver.DEFAULT_RULES, target: 12 }), 'none|0|off|0|1111|t12');
+
+  // Target solvability parity on 715 4-digit combos (Make 12 = 542, Make 24 = 459)
+  const combos4 = Solver.generateCombinations(4);
+  for (const [target, expectedSolved] of [[12, 542], [24, 459], [15, 475], [17, 375], [100, 96]]) {
+    const rules = { ...Solver.DEFAULT_RULES, target };
+    let solvedCount = 0;
+    for (const d of combos4) {
+      const fast = Solver.isSolvableFast(d, rules);
+      if (fast) solvedCount += 1;
+      // Spot-check first 30 combos against solveSync
+      if (d < '0129') {
+        const res = Solver.solveSync(d, rules, { mode: 'representative' });
+        assert.equal(fast, res.solved, `target=${target} digits=${d} fast/sync mismatch`);
+        if (res.solved) {
+          const val = Solver.evalAst(res.representative.ast);
+          assert.equal(val.d, 1n);
+          assert.equal(val.n, BigInt(target));
+        }
+      }
+    }
+    assert.equal(solvedCount, expectedSolved, `target=${target} 4d solved count mismatch`);
+  }
+
+  // Exact value & breakdown/hints for Make 12 / Make 24 / Make 1 (including div-only <= 9)
+  const r12 = Solver.solveSync('1234', { ...Solver.DEFAULT_RULES, target: 12 }, { mode: 'representative' });
+  assert.equal(r12.solved, true);
+  assert.equal(Solver.evalAst(r12.representative.ast).n, 12n);
+  const b12 = Solver.formatBreakdown(r12.representative.ast, 12);
+  if (b12) assert.ok(b12.endsWith('= 12'), `breakdown should end with = 12, got ${b12}`);
+  const h12 = Solver.buildHints(r12.representative, { ...Solver.DEFAULT_RULES, target: 12 });
+  const frame12 = h12.find((h) => h.kind === 'frame');
+  if (frame12) assert.ok(frame12.text.endsWith('= 12'), `hint frame should end with = 12, got ${frame12.text}`);
+
+  const r24 = Solver.solveSync('1234', { ...Solver.DEFAULT_RULES, target: 24 }, { mode: 'representative' });
+  assert.equal(r24.solved, true);
+  assert.equal(Solver.evalAst(r24.representative.ast).n, 24n);
+
+  // div-only with target=1 (e.g. 4 / 4 = 1) must NOT be treated as guaranteed empty
+  const divOnly1 = { ...Solver.DEFAULT_RULES, target: 1, allowAdd: false, allowSub: false, allowMul: false, allowDiv: true, allowFractions: false };
+  assert.equal(Solver.isSolvableFast('44', divOnly1), true);
+  const p1 = Solver.generateRandomProblem({ digitCount: 2, difficulty: 'easy', rules: divOnly1 });
+  assert.equal(Solver.solveSync(p1.digits, divOnly1, { mode: 'representative' }).solved, true);
+
+  // Permutation invariance for Make 12 on sample multisets
+  for (const [a, b] of [['1234', '4321'], ['2345', '5432'], ['5777', '7775']]) {
+    const r = { ...Solver.DEFAULT_RULES, target: 12 };
+    const ca = Solver.checkSolvability(a, r);
+    const cb = Solver.checkSolvability(b, r);
+    assert.equal(ca.difficulty, cb.difficulty);
+    assert.equal(ca.difficultyScore, cb.difficultyScore);
+  }
+
+  // Random sampling for Make 12 & Make 24 returns exact target-solvable digits
+  for (const target of [12, 24]) {
+    const rules = { ...Solver.DEFAULT_RULES, target };
+    for (const difficulty of ['easy', 'normal', 'hard']) {
+      const p = Solver.generateRandomProblem({ digitCount: 4, difficulty, rules });
+      const chk = Solver.checkSolvability(p.digits, rules);
+      assert.equal(chk.solvable, true);
+      assert.equal(chk.difficulty, difficulty, `target=${target} difficulty=${difficulty} got ${chk.difficulty} for ${p.digits}`);
+    }
+  }
+
+  // Shared catalog cache round-trip
+  const r12Def = { ...Solver.DEFAULT_RULES, target: 12 };
+  const items12 = Solver.generateCombinations(2).map((d) => Solver.classifyCatalogItem(d, r12Def));
+  Solver.setCatalogCache(2, r12Def, items12);
+  assert.equal(Solver.getCatalogCache(2, r12Def).length, 55);
+  assert.equal(Solver.getCatalogCache(2, Solver.DEFAULT_RULES), null);
 });
