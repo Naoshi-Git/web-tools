@@ -1,15 +1,16 @@
-/* Make 10 Exact Rational Solver v3.5.4
+/* Make 10 Exact Rational Solver v3.5.5
  * Classic JS IIFE — works in browser (window.Make10Solver) and Node (module.exports).
  */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.4';
+  const APP_VERSION = '3.5.5';
 
   const DEFAULT_RULES = Object.freeze({
     concat: 'none', // 'none' | 'adjacent' | 'free'
     allowSqrt: false,
-    squareMode: 'off' // 'off' | 'consume2' | 'free'
+    squareMode: 'off', // 'off' | 'consume2' | 'free'
+    allowFractions: true
   });
 
   const STAGE_META = Object.freeze({
@@ -172,7 +173,8 @@
       concat,
       allowSqrt: typeof src.allowSqrt === 'boolean' ? src.allowSqrt : DEFAULT_RULES.allowSqrt,
       squareMode,
-      allowSquare: squareMode !== 'off'
+      allowSquare: squareMode !== 'off',
+      allowFractions: typeof src.allowFractions === 'boolean' ? src.allowFractions : DEFAULT_RULES.allowFractions
     };
   }
 
@@ -898,11 +900,12 @@
     return leaves;
   }
 
-  function checkStageExists(digits, stageConcat, allowSqrt, squareMode) {
+  function checkStageExists(digits, stageConcat, allowSqrt, squareMode, allowFractions) {
     const n = digits.length;
     const totalMasks = 1 << n;
     const fullMask = totalMasks - 1;
     const sqMode = squareMode === 'consume2' || squareMode === 'free' ? squareMode : (squareMode === true ? 'free' : 'off');
+    const allowFrac = allowFractions !== false;
     const allowUnary = allowSqrt || sqMode !== 'off';
     const maxU = allowUnary ? 1 : 0;
     const dp = new Array(totalMasks);
@@ -949,13 +952,17 @@
 
                   if (b.n !== 0n) {
                     r = Rat.div(a, b);
-                    k = Rat.key(r);
-                    if (!out.has(k)) out.set(k, r);
+                    if (allowFrac || r.d === 1n) {
+                      k = Rat.key(r);
+                      if (!out.has(k)) out.set(k, r);
+                    }
                   }
                   if (a.n !== 0n) {
                     r = Rat.div(b, a);
-                    k = Rat.key(r);
-                    if (!out.has(k)) out.set(k, r);
+                    if (allowFrac || r.d === 1n) {
+                      k = Rat.key(r);
+                      if (!out.has(k)) out.set(k, r);
+                    }
                   }
                 }
               }
@@ -977,7 +984,7 @@
             }
             if (allowSqrt) {
               const sr = Rat.sqrt(a);
-              if (sr !== null) {
+              if (sr !== null && (allowFrac || sr.d === 1n)) {
                 const k = Rat.key(sr);
                 if (!dst.has(k)) dst.set(k, sr);
               }
@@ -1065,7 +1072,7 @@
           elapsedMs: nowMs() - start
         };
       }
-      if (checkStageExists(digits, 'none', false, 'off')) {
+      if (checkStageExists(digits, 'none', false, 'off', rules.allowFractions)) {
         return {
           solvable: true,
           shallowestStage: 'L1',
@@ -1086,7 +1093,7 @@
     }
 
     // L1: basic arithmetic
-    if (checkStageExists(digits, 'none', false, 'off')) {
+    if (checkStageExists(digits, 'none', false, 'off', rules.allowFractions)) {
       return {
         solvable: true,
         shallowestStage: 'L1',
@@ -1099,7 +1106,7 @@
 
     // L2: concat
     if (rules.concat !== 'none') {
-      if (checkStageExists(digits, rules.concat, false, 'off')) {
+      if (checkStageExists(digits, rules.concat, false, 'off', rules.allowFractions)) {
         return {
           solvable: true,
           shallowestStage: 'L2',
@@ -1113,7 +1120,7 @@
 
     // L3: unary (sqrt / square) + allowed concat
     if (rules.allowSqrt || rules.squareMode !== 'off') {
-      if (checkStageExists(digits, rules.concat, rules.allowSqrt, rules.squareMode)) {
+      if (checkStageExists(digits, rules.concat, rules.allowSqrt, rules.squareMode, rules.allowFractions)) {
         return {
           solvable: true,
           shallowestStage: 'L3',
@@ -1332,16 +1339,17 @@
 
   function stageConfigFor(stage, rules) {
     if (stage === 'L1') {
-      return { stage: 'L1', concat: 'none', allowSqrt: false, squareMode: 'off', label: getStageLabel('L1', rules) };
+      return { stage: 'L1', concat: 'none', allowSqrt: false, squareMode: 'off', allowFractions: rules.allowFractions, label: getStageLabel('L1', rules) };
     }
     if (stage === 'L2') {
-      return { stage: 'L2', concat: rules.concat, allowSqrt: false, squareMode: 'off', label: getStageLabel('L2', rules) };
+      return { stage: 'L2', concat: rules.concat, allowSqrt: false, squareMode: 'off', allowFractions: rules.allowFractions, label: getStageLabel('L2', rules) };
     }
     return {
       stage: 'L3',
       concat: rules.concat,
       allowSqrt: rules.allowSqrt,
       squareMode: rules.squareMode,
+      allowFractions: rules.allowFractions,
       label: getStageLabel('L3', rules)
     };
   }
@@ -1449,19 +1457,23 @@
               // / (left / right)
               if (right.val.n !== 0n) {
                 val = Rat.div(left.val, right.val);
-                st = makeBinState('/', left, right, val);
-                evaluatedOps += 1;
-                insertCandidate(out, st);
-                sampler.record(st.ast, val, isFull);
+                if (cfg.allowFractions || val.d === 1n) {
+                  st = makeBinState('/', left, right, val);
+                  evaluatedOps += 1;
+                  insertCandidate(out, st);
+                  sampler.record(st.ast, val, isFull);
+                }
               }
 
               // / (right / left)
               if (left.val.n !== 0n) {
                 val = Rat.div(right.val, left.val);
-                st = makeBinState('/', right, left, val);
-                evaluatedOps += 1;
-                insertCandidate(out, st);
-                sampler.record(st.ast, val, isFull);
+                if (cfg.allowFractions || val.d === 1n) {
+                  st = makeBinState('/', right, left, val);
+                  evaluatedOps += 1;
+                  insertCandidate(out, st);
+                  sampler.record(st.ast, val, isFull);
+                }
               }
             }
           }
@@ -1486,7 +1498,7 @@
           }
           if (cfg.allowSqrt) {
             const val = Rat.sqrt(arg.val);
-            if (val !== null) {
+            if (val !== null && (cfg.allowFractions || val.d === 1n)) {
               const st = makeUnaryState('sqrt', arg, val);
               evaluatedOps += 1;
               insertCandidate(dst, st);
@@ -1823,7 +1835,7 @@
 
   const _twoDigitDifficultyCache = new Map();
   function getTwoDigitPool(difficulty, rules) {
-    const key = `${difficulty}|${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}`;
+    const key = `${difficulty}|${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}|${rules.allowFractions ? 1 : 0}`;
     if (_twoDigitDifficultyCache.has(key)) return _twoDigitDifficultyCache.get(key);
     const list = [];
     for (let v = 10; v <= 99; v += 1) {

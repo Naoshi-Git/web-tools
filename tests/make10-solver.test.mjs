@@ -17,9 +17,10 @@ function flattenTokens(tokens) {
   return s;
 }
 
-test('DEFAULT_RULES is pure arithmetic (no concat, no square, no sqrt)', () => {
-  assert.deepEqual(Solver.DEFAULT_RULES, { concat: 'none', allowSqrt: false, squareMode: 'off' });
+test('DEFAULT_RULES is pure arithmetic (no concat, no square, no sqrt, allowFractions true)', () => {
+  assert.deepEqual(Solver.DEFAULT_RULES, { concat: 'none', allowSqrt: false, squareMode: 'off', allowFractions: true });
   assert.equal(Solver.hasExtensions(Solver.DEFAULT_RULES), false);
+  assert.equal(Solver.hasExtensions({ concat: 'none', allowSqrt: false, squareMode: 'off', allowFractions: false }), false);
   assert.equal(Solver.hasExtensions(EXT_RULES), true);
   assert.deepEqual(Solver.getEnabledStages(Solver.DEFAULT_RULES), ['L1']);
 });
@@ -344,4 +345,52 @@ test('buildHints provides non-spoiler staged hints across arithmetic and extensi
     }
   }
   assert.ok(checked >= 350, `Expected >=350 solved cases in sweep, got ${checked}`);
+});
+
+test('allowFractions false blocks intermediate fractions, keeps exact integer div, promotes L3, and random sampling stays compliant', () => {
+  const noFrac = { concat: 'none', allowSqrt: false, squareMode: 'off', allowFractions: false };
+
+  // Classic fraction-only 4-digit cases become unsolvable in pure arithmetic without fractions
+  for (const d of ['1199', '1158', '3478', '1337']) {
+    const res = Solver.solveSync(d, noFrac, { mode: 'all' });
+    assert.equal(res.solved, false, `${d} should be unsolvable without fractions`);
+    const chk = Solver.checkSolvability(d, noFrac);
+    assert.equal(chk.solvable, false, `${d} checkSolvability should be false`);
+    assert.equal(chk.signal, 'red', `${d} signal should be red`);
+  }
+
+  // Exact integer division (6 / 3 + 8 = 10 -> arithTier 2) remains solvable with zero fractions
+  const r638 = Solver.solveSync('638', noFrac, { mode: 'all' });
+  assert.equal(r638.solved, true);
+  assert.ok(r638.allSolutions.every((s) => s.fractionCount === 0));
+  assert.ok(r638.allSolutions.some((s) => s.arithTier === 2));
+
+  // Promotion: 1199 with allowSqrt: true and allowFractions: false promotes to L3 (9 + √9 - 1 - 1 = 10)
+  const sqrtNoFrac = { concat: 'none', allowSqrt: true, squareMode: 'off', allowFractions: false };
+  const chk1199 = Solver.checkSolvability('1199', sqrtNoFrac);
+  assert.equal(chk1199.solvable, true);
+  assert.equal(chk1199.shallowestStage, 'L3');
+  assert.equal(chk1199.signal, 'yellow');
+  const r1199L3 = Solver.solveSync('1199', sqrtNoFrac, { mode: 'all' });
+  assert.equal(r1199L3.solved, true);
+  assert.equal(r1199L3.shallowestStage, 'L3');
+  assert.ok(r1199L3.allSolutions.every((s) => s.fractionCount === 0));
+
+  // Random sampling with allowFractions: false across 2/3/4 digits x easy/normal/hard/any
+  for (const dc of [2, 3, 4]) {
+    for (const difficulty of ['easy', 'normal', 'hard', 'any']) {
+      let prev = null;
+      for (let i = 0; i < 4; i += 1) {
+        const p = Solver.generateRandomProblem({ digitCount: dc, difficulty, rules: noFrac, previousDigits: prev });
+        assert.equal(p.digits.length, dc);
+        assert.notEqual(p.digits, prev);
+        if (difficulty !== 'any') {
+          const res = Solver.solveSync(p.digits, noFrac, { mode: 'representative' });
+          assert.equal(res.solved, true, `${dc}/${difficulty}/${p.digits} must be solvable`);
+          assert.equal(res.representative.fractionCount, 0, `${dc}/${difficulty}/${p.digits} must have 0 fractions`);
+        }
+        prev = p.digits;
+      }
+    }
+  }
 });
