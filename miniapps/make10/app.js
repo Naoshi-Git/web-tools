@@ -1,8 +1,8 @@
-/* Make 10 Mini App UI Controller v3.5.2 */
+/* Make 10 Mini App UI Controller v3.5.3 */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.2';
+  const APP_VERSION = '3.5.3';
   const SETTINGS_KEY = 'make10:settings:v2';
   const LEGACY_SETTINGS_KEY = 'make10:settings:v1';
   const TEMP_EXT_RULES = { concat: 'adjacent', allowSqrt: true, squareMode: 'consume2' };
@@ -21,6 +21,7 @@
     squareMode: 'off', // 'off' | 'consume2' | 'free'
     allowSqrt: false,
     showSignal: false,
+    showHint: true,
     instantReveal: false,
     randomDigits: 4,
     randomDifficulty: 'normal' // 'easy' | 'normal' | 'hard' | 'any'
@@ -43,6 +44,7 @@
           squareMode,
           allowSqrt: parsed.allowSqrt === true,
           showSignal: parsed.showSignal === true,
+          showHint: parsed.showHint !== false,
           instantReveal: parsed.instantReveal === true,
           randomDigits: [2, 3, 4].includes(Number(parsed.randomDigits)) ? Number(parsed.randomDigits) : 4,
           randomDifficulty
@@ -87,6 +89,7 @@
 
   // DOM refs
   const el = {
+    scrollContainer: document.getElementById('t3-main-content'),
     plate: document.getElementById('m10Plate'),
     input: document.getElementById('m10DigitInput'),
     roulette: document.getElementById('m10Roulette'),
@@ -100,9 +103,21 @@
     signalLegend: document.getElementById('m10SignalLegend'),
     legendGreenText: document.getElementById('m10LegendGreenText'),
     legendYellowText: document.getElementById('m10LegendYellowText'),
+    actions: document.getElementById('m10Actions'),
+    hintBtn: document.getElementById('m10HintBtn'),
+    hintBadge: document.getElementById('m10HintBadge'),
     solveBtn: document.getElementById('m10SolveBtn'),
     randomBtn: document.getElementById('m10RandomBtn'),
     randomBtnLabel: document.getElementById('m10RandomBtnLabel'),
+    hintCard: document.getElementById('m10HintCard'),
+    hintDots: document.getElementById('m10HintDots'),
+    hintNote: document.getElementById('m10HintNote'),
+    hintMoreBtn: document.getElementById('m10HintMoreBtn'),
+    hintCloseBtn: document.getElementById('m10HintCloseBtn'),
+    hintList: document.getElementById('m10HintList'),
+    hintUnsolved: document.getElementById('m10HintUnsolved'),
+    hintUnsolvedText: document.getElementById('m10HintUnsolvedText'),
+    hintTryExtBtn: document.getElementById('m10HintTryExtBtn'),
     terminal: document.getElementById('m10Terminal'),
     termDot: document.getElementById('m10TermDot'),
     termTitle: document.getElementById('m10TermTitle'),
@@ -119,7 +134,6 @@
     unsolvedActions: document.getElementById('m10UnsolvedActions'),
     tryExtBtn: document.getElementById('m10TryExtBtn'),
     openRulesBtn: document.getElementById('m10OpenRulesBtn'),
-    nextAfterUnsolvedBtn: document.getElementById('m10NextAfterUnsolvedBtn'),
     allWrap: document.getElementById('m10AllWrap'),
     allToggleBtn: document.getElementById('m10AllToggleBtn'),
     allToggleLabel: document.getElementById('m10AllToggleLabel'),
@@ -129,11 +143,16 @@
     allGroups: document.getElementById('m10AllGroups'),
     allMoreWrap: document.getElementById('m10AllMoreWrap'),
     allMoreBtn: document.getElementById('m10AllMoreBtn'),
+    nextBar: document.getElementById('m10NextBar'),
+    nextInputBtn: document.getElementById('m10NextInputBtn'),
+    nextRandomBtn: document.getElementById('m10NextRandomBtn'),
+    nextRandomLabel: document.getElementById('m10NextRandomLabel'),
     settingsBtn: document.getElementById('m10SettingsBtn'),
     concatSeg: document.getElementById('m10ConcatSeg'),
     squareSeg: document.getElementById('m10SquareSeg'),
     sqrtToggle: document.getElementById('m10SqrtToggle'),
     signalToggle: document.getElementById('m10SignalToggle'),
+    hintToggle: document.getElementById('m10HintToggle'),
     instantToggle: document.getElementById('m10InstantToggle'),
     randDigitsSeg: document.getElementById('m10RandDigitsSeg'),
     randDiffSeg: document.getElementById('m10RandDiffSeg'),
@@ -159,6 +178,8 @@
     signalTimer: null,
     signalState: 'idle',
     signalStage: null,
+    hintCache: new Map(),
+    hintSession: null,
     currentResult: null,
     renderedCount: 0,
     allOpen: false,
@@ -261,6 +282,238 @@
     el.allSummary.textContent = '';
     el.allGroups.textContent = '';
     el.allMoreWrap.hidden = true;
+    el.nextBar.hidden = true;
+  }
+
+  function closeHintCardOnly() {
+    el.hintCard.hidden = true;
+    el.hintBtn.classList.remove('is-active');
+    el.hintBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function resetHintView() {
+    state.hintSession = null;
+    closeHintCardOnly();
+    el.hintBadge.hidden = true;
+    el.hintBadge.textContent = '';
+    el.hintDots.textContent = '';
+    el.hintNote.hidden = true;
+    el.hintNote.textContent = '';
+    el.hintMoreBtn.hidden = true;
+    el.hintList.textContent = '';
+    el.hintUnsolved.hidden = true;
+    el.hintTryExtBtn.hidden = true;
+  }
+
+  function updateHintVisibility() {
+    const show = state.settings.showHint !== false;
+    el.hintBtn.hidden = !show;
+    el.actions.classList.toggle('no-hint', !show);
+    if (!show) {
+      resetHintView();
+    }
+  }
+
+  function computeHintSession(digits, rules, isTempExt) {
+    const baseRules = getRules(state.settings);
+    const baseKey = `${digits}::${rulesCacheKey(baseRules)}`;
+    const cacheKey = `${digits}::${rulesCacheKey(rules)}`;
+
+    let entry = state.hintCache.get(cacheKey);
+    if (!entry) {
+      let res = null;
+      if (state.lastSolveTrace && state.lastSolveTrace.key === cacheKey && state.lastSolveTrace.result) {
+        res = state.lastSolveTrace.result;
+      } else {
+        res = Solver.solveSync(digits, rules, { mode: 'representative' });
+      }
+      const hints = (res.solved && res.representative && Solver.buildHints)
+        ? Solver.buildHints(res.representative, rules)
+        : [];
+      entry = {
+        solved: !!(res.solved && hints.length > 0),
+        hints
+      };
+      state.hintCache.set(cacheKey, entry);
+    }
+
+    return {
+      baseKey,
+      rules,
+      isTempExt: !!isTempExt,
+      solved: entry.solved,
+      hints: entry.hints,
+      revealed: entry.solved ? 1 : 0
+    };
+  }
+
+  function renderHintFrame(container, frameText) {
+    const wrap = document.createElement('span');
+    wrap.className = 'm10-hint-frame';
+    const parts = frameText.split(/\s*(\u25a1)\s*/);
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      if (!part) continue;
+      if (part === '\u25a1') {
+        const box = document.createElement('span');
+        box.className = 'm10-hint-box';
+        box.setAttribute('role', 'img');
+        box.setAttribute('aria-label', '式の一部');
+        wrap.appendChild(box);
+      } else {
+        wrap.appendChild(document.createTextNode(part));
+      }
+    }
+    container.appendChild(wrap);
+  }
+
+  function renderHintCard() {
+    const session = state.hintSession;
+    if (!session) {
+      resetHintView();
+      return;
+    }
+
+    el.hintCard.hidden = false;
+    el.hintBtn.classList.add('is-active');
+    el.hintBtn.setAttribute('aria-expanded', 'true');
+
+    if (session.isTempExt) {
+      el.hintNote.textContent = '一時拡張';
+      el.hintNote.hidden = false;
+    } else {
+      el.hintNote.textContent = '';
+      el.hintNote.hidden = true;
+    }
+
+    el.hintDots.textContent = '';
+    el.hintList.textContent = '';
+
+    if (!session.solved) {
+      el.hintBadge.hidden = true;
+      el.hintBadge.textContent = '';
+      el.hintMoreBtn.hidden = true;
+      const hasExt = Solver.hasExtensions(session.rules);
+      el.hintUnsolvedText.textContent = hasExt ? '現在のルールでは解なし' : '四則のみでは解なし';
+      const userRules = getRules(state.settings);
+      const canExpand = !session.isTempExt && (userRules.concat === 'none' || !userRules.allowSqrt || userRules.squareMode === 'off');
+      el.hintTryExtBtn.hidden = !canExpand;
+      el.hintUnsolved.hidden = false;
+      return;
+    }
+
+    el.hintUnsolved.hidden = true;
+    el.hintTryExtBtn.hidden = true;
+
+    const total = session.hints.length;
+    const shown = Math.max(1, Math.min(session.revealed, total));
+    session.revealed = shown;
+
+    el.hintBadge.textContent = String(shown);
+    el.hintBadge.hidden = false;
+
+    for (let i = 0; i < total; i += 1) {
+      const dot = document.createElement('span');
+      dot.className = `m10-hint-dot${i < shown ? ' is-filled' : ''}`;
+      el.hintDots.appendChild(dot);
+    }
+
+    for (let i = 0; i < shown; i += 1) {
+      const h = session.hints[i];
+      const li = document.createElement('li');
+      li.className = 'm10-hint-item';
+
+      const num = document.createElement('span');
+      num.className = 'm10-hint-num';
+      num.textContent = String(i + 1);
+
+      const content = document.createElement('div');
+      content.className = 'm10-hint-content';
+
+      if (h.kind === 'ops') {
+        if (h.ops && h.ops.length > 0) {
+          for (let j = 0; j < h.ops.length; j += 1) {
+            const chip = document.createElement('span');
+            chip.className = 'm10-hint-chip';
+            chip.textContent = h.ops[j];
+            content.appendChild(chip);
+          }
+        }
+        if (h.tags && h.tags.length > 0) {
+          for (let j = 0; j < h.tags.length; j += 1) {
+            const tag = document.createElement('span');
+            tag.className = 'm10-hint-tag';
+            tag.textContent = h.tags[j];
+            content.appendChild(tag);
+          }
+        }
+      } else if (h.kind === 'frame') {
+        renderHintFrame(content, h.text);
+      } else if (h.kind === 'first') {
+        const first = document.createElement('span');
+        first.className = 'm10-hint-first';
+        first.appendChild(document.createTextNode(h.expr));
+        const valSpan = document.createElement('span');
+        valSpan.className = 'm10-hint-first-val';
+        valSpan.textContent = ` = ${h.valueText}`;
+        first.appendChild(valSpan);
+        content.appendChild(first);
+      }
+
+      li.appendChild(num);
+      li.appendChild(content);
+      el.hintList.appendChild(li);
+    }
+
+    el.hintMoreBtn.hidden = shown >= total;
+  }
+
+  function handleHintClick() {
+    if (!state.normalized.ok) return;
+    el.input.blur();
+    closeSignalLegend();
+
+    const digits = state.normalized.digits;
+    const baseRules = getRules(state.settings);
+    const baseKey = `${digits}::${rulesCacheKey(baseRules)}`;
+
+    if (state.hintSession && state.hintSession.baseKey === baseKey) {
+      if (el.hintCard.hidden) {
+        renderHintCard();
+        scrollToElement(el.hintCard, 'smooth');
+        return;
+      }
+      if (state.hintSession.solved && state.hintSession.revealed < state.hintSession.hints.length) {
+        state.hintSession.revealed += 1;
+        renderHintCard();
+        scrollToElement(el.hintCard, 'smooth');
+        return;
+      }
+      closeHintCardOnly();
+      return;
+    }
+
+    state.hintSession = computeHintSession(digits, baseRules, false);
+    renderHintCard();
+    scrollToElement(el.hintCard, 'smooth');
+  }
+
+  function handleHintMoreClick() {
+    if (!state.hintSession || !state.hintSession.solved) return;
+    if (state.hintSession.revealed < state.hintSession.hints.length) {
+      state.hintSession.revealed += 1;
+      renderHintCard();
+      scrollToElement(el.hintCard, 'smooth');
+    }
+  }
+
+  function handleHintTryExt() {
+    if (!state.normalized.ok) return;
+    const digits = state.normalized.digits;
+    const extRules = Solver.normalizeRules(TEMP_EXT_RULES);
+    state.hintSession = computeHintSession(digits, extRules, true);
+    renderHintCard();
+    scrollToElement(el.hintCard, 'smooth');
   }
 
   function updateSignalLegendTexts() {
@@ -369,6 +622,7 @@
     const norm = Solver.normalizeInput(raw);
     state.normalized = norm;
     el.solveBtn.disabled = !norm.ok;
+    el.hintBtn.disabled = !norm.ok;
 
     let feedbackMsg = '';
     let isInvalid = false;
@@ -398,6 +652,7 @@
     state.quizMode = false;
     cancelActiveRuns();
     resetResultView();
+    resetHintView();
     updateInputUI(el.input.value);
     scheduleSignalCheck();
   }
@@ -418,6 +673,7 @@
     setRadioUI(el.squareSeg, 'data-sq', s.squareMode);
     el.sqrtToggle.checked = s.allowSqrt;
     el.signalToggle.checked = s.showSignal;
+    el.hintToggle.checked = s.showHint !== false;
     el.instantToggle.checked = s.instantReveal;
     setRadioUI(el.randDigitsSeg, 'data-digits', s.randomDigits);
     setRadioUI(el.randDiffSeg, 'data-diff', s.randomDifficulty);
@@ -430,8 +686,22 @@
     cancelActiveRuns();
     if (!(opts && opts.preserveResult)) {
       resetResultView();
+      resetHintView();
     }
+    updateHintVisibility();
     scheduleSignalCheck();
+  }
+
+  function scrollToPlateTop(instant) {
+    const behavior = (instant || prefersReducedMotion()) ? 'auto' : 'smooth';
+    if (el.scrollContainer && typeof el.scrollContainer.scrollTo === 'function') {
+      el.scrollContainer.scrollTo({ top: 0, behavior });
+    } else if (el.scrollContainer) {
+      el.scrollContainer.scrollTop = 0;
+    }
+    if (typeof global.scrollTo === 'function') {
+      global.scrollTo({ top: 0, behavior });
+    }
   }
 
   function scrollToElement(target, behavior) {
@@ -530,12 +800,21 @@
     return entries;
   }
 
+  function hasNestedGroup(tokens) {
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (typeof tok.group === 'number') return true;
+      if (tok.children && hasNestedGroup(tok.children)) return true;
+    }
+    return false;
+  }
+
   function appendTokens(container, tokens) {
     for (let i = 0; i < tokens.length; i += 1) {
       const tok = tokens[i];
       if (tok.children) {
         const span = document.createElement('span');
-        span.className = `m10-hl m10-hl-${tok.group % 3}`;
+        span.className = `m10-hl m10-hl-${tok.group % 3}${hasNestedGroup(tok.children) ? ' is-outer' : ''}`;
         appendTokens(span, tok.children);
         container.appendChild(span);
       } else if (typeof tok.group === 'number') {
@@ -546,6 +825,19 @@
       } else {
         container.appendChild(document.createTextNode(tok.text));
       }
+    }
+  }
+
+  function updateNextBar() {
+    el.nextBar.hidden = false;
+    if (state.quizMode) {
+      el.nextRandomBtn.classList.add('t3-btn-primary');
+      el.nextInputBtn.classList.remove('t3-btn-primary');
+      el.nextRandomLabel.textContent = '次の問題';
+    } else {
+      el.nextInputBtn.classList.add('t3-btn-primary');
+      el.nextRandomBtn.classList.remove('t3-btn-primary');
+      el.nextRandomLabel.textContent = 'ランダム';
     }
   }
 
@@ -615,6 +907,8 @@
       el.tryExtBtn.hidden = !canExpand;
       el.unsolvedActions.hidden = false;
     }
+
+    updateNextBar();
 
     if (state.settings.showSignal && !isTempExt) {
       if (result.solved) {
@@ -757,6 +1051,7 @@
 
     cancelActiveRuns();
     resetResultView();
+    resetHintView();
 
     const rules = Solver.normalizeRules(overrideRules || getRules(state.settings));
     state.activeRulesOverride = isTempExt ? rules : null;
@@ -967,6 +1262,8 @@
     closeSignalLegend();
     cancelActiveRuns();
     resetResultView();
+    resetHintView();
+    scrollToPlateTop(true);
 
     const rules = getRules(state.settings);
     const prev = state.normalized.ok ? state.normalized.digits : state.lastRandomDigits;
@@ -993,10 +1290,35 @@
       return;
     }
 
-    // While spinning, keep solve button disabled & signal pending/idle
+    // While spinning, keep action buttons disabled & signal pending/idle
     el.solveBtn.disabled = true;
+    el.hintBtn.disabled = true;
     if (state.settings.showSignal) setSignalVisual('pending', null);
     playRoulette(prob.digits, finishPick);
+  }
+
+  function handleNextRandomFromResult() {
+    cancelActiveRuns();
+    resetResultView();
+    resetHintView();
+    scrollToPlateTop(true);
+    const myRunId = state.activeRunId;
+    global.requestAnimationFrame(() => {
+      if (state.activeRunId !== myRunId) return;
+      handleRandomClick();
+    });
+  }
+
+  function handleNextManualFromResult() {
+    state.quizMode = false;
+    cancelActiveRuns();
+    resetResultView();
+    resetHintView();
+    el.input.value = '';
+    updateInputUI('');
+    scheduleSignalCheck();
+    scrollToPlateTop(true);
+    el.input.focus();
   }
 
   function openHelpModal(trigger) {
@@ -1062,16 +1384,28 @@
       state.quizMode = false;
       cancelActiveRuns();
       resetResultView();
+      resetHintView();
       el.input.value = '';
       updateInputUI('');
       scheduleSignalCheck();
       el.input.focus();
     });
 
+    el.hintBtn.addEventListener('click', handleHintClick);
+    el.hintMoreBtn.addEventListener('click', handleHintMoreClick);
+    el.hintCloseBtn.addEventListener('click', () => {
+      closeHintCardOnly();
+      if (el.hintBtn && !el.hintBtn.hidden) {
+        el.hintBtn.focus({ preventScroll: true });
+      }
+    });
+    el.hintTryExtBtn.addEventListener('click', handleHintTryExt);
+
     el.solveBtn.addEventListener('click', () => handleSolveClick(null));
     el.tryExtBtn.addEventListener('click', () => handleSolveClick(TEMP_EXT_RULES));
     el.randomBtn.addEventListener('click', handleRandomClick);
-    el.nextAfterUnsolvedBtn.addEventListener('click', handleRandomClick);
+    el.nextInputBtn.addEventListener('click', handleNextManualFromResult);
+    el.nextRandomBtn.addEventListener('click', handleNextRandomFromResult);
 
     el.openRulesBtn.addEventListener('click', () => {
       if (el.settingsBtn) el.settingsBtn.click();
@@ -1113,6 +1447,9 @@
         } else if (!el.signalLegend.hidden) {
           closeSignalLegend();
           el.signalBtn.focus({ preventScroll: true });
+        } else if (!el.hintCard.hidden) {
+          closeHintCardOnly();
+          el.hintBtn.focus({ preventScroll: true });
         }
       }
     });
@@ -1134,6 +1471,9 @@
     });
     el.signalToggle.addEventListener('change', () => {
       applySettingsChange({ showSignal: el.signalToggle.checked }, { preserveResult: true });
+    });
+    el.hintToggle.addEventListener('change', () => {
+      applySettingsChange({ showHint: el.hintToggle.checked }, { preserveResult: true });
     });
     el.instantToggle.addEventListener('change', () => {
       applySettingsChange({ instantReveal: el.instantToggle.checked }, { preserveResult: true });
@@ -1167,6 +1507,7 @@
   function init() {
     syncSettingsControls();
     updateSignalVisibility();
+    updateHintVisibility();
     updateInputUI(el.input.value);
     bindEvents();
   }

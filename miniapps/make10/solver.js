@@ -1,10 +1,10 @@
-/* Make 10 Exact Rational Solver v3.5.2
+/* Make 10 Exact Rational Solver v3.5.3
  * Classic JS IIFE — works in browser (window.Make10Solver) and Node (module.exports).
  */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.2';
+  const APP_VERSION = '3.5.3';
 
   const DEFAULT_RULES = Object.freeze({
     concat: 'none', // 'none' | 'adjacent' | 'free'
@@ -598,6 +598,109 @@
       mainTokens,
       steps
     };
+  }
+
+  function collectUsedOps(node) {
+    const flags = {
+      add: false,
+      sub: false,
+      mul: false,
+      div: false,
+      sqrt: false,
+      sq: false,
+      usesConsume2: false
+    };
+    function walk(cur) {
+      if (!cur || cur.type === 'num') return;
+      if (cur.type === 'sqrt') {
+        flags.sqrt = true;
+        walk(cur.arg);
+        return;
+      }
+      if (cur.type === 'sq') {
+        flags.sq = true;
+        if (cur.consumesTwo) flags.usesConsume2 = true;
+        walk(cur.arg);
+        return;
+      }
+      if (cur.op === '+') flags.add = true;
+      else if (cur.op === '-') flags.sub = true;
+      else if (cur.op === '*') flags.mul = true;
+      else if (cur.op === '/') flags.div = true;
+      walk(cur.left);
+      walk(cur.right);
+    }
+    walk(node);
+    const ops = [];
+    if (flags.add) ops.push('+');
+    if (flags.sub) ops.push(MINUS_SIGN);
+    if (flags.mul) ops.push(MULT_SIGN);
+    if (flags.div) ops.push(DIV_SIGN);
+    if (flags.sqrt) ops.push('\u221a');
+    if (flags.sq) ops.push('x\u00b2');
+    return { ops, usesConsume2: flags.usesConsume2 };
+  }
+
+  function formatGoalFrame(ast) {
+    if (!ast || ast.type === 'num') return null;
+    if (ast.type === 'sqrt') return '\u221a\u25a1 = 10';
+    if (ast.type === 'sq') return '(\u25a1)\u00b2 = 10';
+    const [leftNode, rightNode] = orderBinaryChildren(ast);
+    const lStr = (leftNode.type === 'num' && leftNode.text.length === 1) ? leftNode.text : '\u25a1';
+    const rStr = (rightNode.type === 'num' && rightNode.text.length === 1) ? rightNode.text : '\u25a1';
+    const opSym = ast.op === '+' ? '+'
+      : ast.op === '-' ? MINUS_SIGN
+      : ast.op === '*' ? MULT_SIGN
+      : DIV_SIGN;
+    return `${lStr} ${opSym} ${rStr} = 10`;
+  }
+
+  function buildHints(rep, rulesInput) {
+    void rulesInput;
+    if (!rep || !rep.ast) return [];
+    if (rep.isTrivialConcat) {
+      return [{ kind: 'ops', ops: [], tags: ['そのまま連結'] }];
+    }
+
+    const ast = rep.ast;
+    const opsCount = countOperations(ast);
+    const used = collectUsedOps(ast);
+    const tags = [];
+    if (rep.usesFreeConcat) tags.push('自由連結');
+    else if (rep.usesAdjConcat) tags.push('連結');
+    if (used.usesConsume2) tags.push('2を指数');
+    if (rep.arithTier === 4) tags.push('分数');
+    else if (rep.arithTier === 3) tags.push('負数');
+
+    const isFlatAdd = isPureFlatChain(ast, '+');
+    const isFlatMul = isPureFlatChain(ast, '*');
+    if (isFlatAdd || isFlatMul) {
+      tags.push('のみ');
+      return [{ kind: 'ops', ops: used.ops, tags }];
+    }
+
+    const hints = [{ kind: 'ops', ops: used.ops, tags }];
+    if (opsCount <= 1) return hints;
+
+    const frameText = formatGoalFrame(ast);
+    if (frameText && frameText.includes('\u25a1') && frameText !== `${rep.expr} = 10`) {
+      hints.push({ kind: 'frame', text: frameText });
+    }
+
+    if (opsCount >= 3) {
+      const targets = [];
+      collectInnermostOpNodes(ast, true, targets);
+      if (targets.length > 0) {
+        const t = targets[0];
+        const firstExpr = formatExpression(t);
+        const firstVal = Rat.toString(evalAst(t));
+        if (firstExpr && firstExpr !== rep.expr && firstVal !== 'undef') {
+          hints.push({ kind: 'first', expr: firstExpr, valueText: firstVal });
+        }
+      }
+    }
+
+    return hints;
   }
 
   function countInversions(seq) {
@@ -1844,6 +1947,7 @@
     formatExpression,
     formatBreakdown,
     buildHighlightPlan,
+    buildHints,
     compareSolutions: compareCandidates,
     checkBasicL1Exists,
     checkSolvability,
