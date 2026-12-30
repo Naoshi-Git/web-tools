@@ -1,4 +1,4 @@
-/* Make 10 Mini App v3.5.1 */
+/* Make 10 Mini App v3.5.2 */
 @layer app {
   .m10-scroll {
     padding: 20px 16px calc(48px + env(safe-area-inset-bottom, 0px));
@@ -511,46 +511,81 @@
 
   .m10-term-line {
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: 14px 1fr;
     gap: 8px;
     align-items: baseline;
     word-break: break-word;
   }
 
-  .m10-term-tag {
-    font-size: 10px;
-    font-weight: 600;
-    padding: 1px 5px;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.08);
-    color: #a1a1aa;
-    white-space: nowrap;
+  .m10-term-gutter {
+    font-size: 11px;
+    font-weight: 700;
+    color: #71717a;
+    text-align: center;
+    user-select: none;
+  }
+
+  .m10-term-line.is-stage {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0 2px;
+  }
+
+  .m10-term-line.is-stage:first-child {
+    margin-top: 0;
+  }
+
+  .m10-term-line.is-stage::before,
+  .m10-term-line.is-stage::after {
+    content: '';
+    height: 1px;
+    flex: 1 1 auto;
+    background: rgba(255, 255, 255, 0.12);
   }
 
   .m10-term-line.is-stage .m10-term-text {
     color: #93c5fd;
+    font-size: 11px;
     font-weight: 600;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
   }
 
   .m10-term-line.is-expr .m10-term-text {
     color: #d4d4d8;
   }
 
+  .m10-term-line.is-close .m10-term-gutter {
+    color: #fbbf24;
+  }
+
+  .m10-term-line.is-close .m10-term-text {
+    color: #fef3c7;
+  }
+
+  .m10-term-line.is-notable .m10-term-gutter {
+    color: #93c5fd;
+  }
+
   .m10-term-line.is-hit {
     padding: 3px 6px;
-    margin: 2px -6px;
+    margin: 3px -6px 0;
     border-radius: 6px;
     background: rgba(34, 197, 94, 0.14);
   }
 
-  .m10-term-line.is-hit .m10-term-tag {
-    background: rgba(34, 197, 94, 0.24);
-    color: #86efac;
+  .m10-term-line.is-hit .m10-term-gutter {
+    color: #4ade80;
   }
 
   .m10-term-line.is-hit .m10-term-text {
     color: #4ade80;
     font-weight: 700;
+  }
+
+  .m10-term-line.is-miss .m10-term-gutter {
+    color: #f87171;
   }
 
   .m10-term-line.is-miss .m10-term-text {
@@ -634,13 +669,72 @@
 
   .m10-expr-breakdown {
     font-family: var(--t3-font-mono);
-    font-size: 12.5px;
+    font-size: 13px;
     color: var(--t3-text-muted);
-    text-align: center;
-    padding-top: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding-top: 10px;
     border-top: 1px solid var(--t3-border-subtle);
     font-variant-numeric: tabular-nums;
     word-break: break-word;
+  }
+
+  .m10-step-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    line-height: 1.75;
+  }
+
+  /* Priority-order highlight pills (representative solution only) */
+  .m10-hl {
+    display: inline-block;
+    padding: 1px 6px;
+    margin: 0 1px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    line-height: 1.3;
+    transition: background-color var(--t3-duration-fast) var(--t3-ease);
+  }
+
+  .m10-hl-0 {
+    background: rgba(37, 99, 235, 0.10);
+    border-color: rgba(37, 99, 235, 0.28);
+  }
+  .m10-hl-1 {
+    background: rgba(217, 119, 6, 0.11);
+    border-color: rgba(217, 119, 6, 0.30);
+  }
+  .m10-hl-2 {
+    background: rgba(22, 163, 74, 0.10);
+    border-color: rgba(22, 163, 74, 0.28);
+  }
+
+  [data-theme="dark"] .m10-hl-0 {
+    background: rgba(96, 165, 250, 0.16);
+    border-color: rgba(96, 165, 250, 0.38);
+  }
+  [data-theme="dark"] .m10-hl-1 {
+    background: rgba(251, 191, 36, 0.15);
+    border-color: rgba(251, 191, 36, 0.38);
+  }
+  [data-theme="dark"] .m10-hl-2 {
+    background: rgba(74, 222, 128, 0.15);
+    border-color: rgba(74, 222, 128, 0.36);
+  }
+
+  .m10-expr-breakdown .m10-hl {
+    padding: 0 5px;
+    border-radius: 5px;
+  }
+
+  .m10-hl .m10-hl {
+    margin: 0 2px;
+    padding: 0 4px;
   }
 
   .m10-unsolved-actions {
