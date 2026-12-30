@@ -1,12 +1,12 @@
-/* Make 10 Mini App UI Controller v3.5.6 */
+/* Make 10 Mini App UI Controller v3.5.7 */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.6';
+  const APP_VERSION = '3.5.7';
   const SETTINGS_KEY = 'make10:settings:v3';
   const PREV_SETTINGS_KEY = 'make10:settings:v2';
   const LEGACY_SETTINGS_KEY = 'make10:settings:v1';
-  const TEMP_EXT_RULES = {
+  const TEMP_EXT_PATCH = {
     concat: 'adjacent',
     allowSqrt: true,
     squareMode: 'consume2',
@@ -28,6 +28,7 @@
   }
 
   const DEFAULT_SETTINGS = {
+    target: Solver.DEFAULT_TARGET,
     concat: 'none',
     squareMode: 'off', // 'off' | 'consume2' | 'free'
     allowSqrt: false,
@@ -58,6 +59,7 @@
           ? parsed.randomDifficulty
           : 'normal';
         return {
+          target: Solver.normalizeTarget(parsed.target),
           concat: ['none', 'adjacent', 'free'].includes(parsed.concat) ? parsed.concat : 'none',
           squareMode,
           allowSqrt: parsed.allowSqrt === true,
@@ -115,6 +117,7 @@
 
   function getRules(settings) {
     return Solver.normalizeRules({
+      target: settings.target,
       concat: settings.concat,
       allowSqrt: settings.allowSqrt,
       squareMode: settings.squareMode,
@@ -124,6 +127,10 @@
       allowMul: settings.allowMul !== false,
       allowDiv: settings.allowDiv !== false
     });
+  }
+
+  function withRules(baseRules, patch) {
+    return Solver.normalizeRules(Object.assign({}, baseRules, patch, { target: baseRules.target }));
   }
 
   function prefersReducedMotion() {
@@ -225,7 +232,10 @@
     historyOffNote: document.getElementById('m10HistoryOffNote'),
     historyEmpty: document.getElementById('m10HistoryEmpty'),
     historyList: document.getElementById('m10HistoryList'),
+    breadcrumbTitle: document.getElementById('m10BreadcrumbTitle'),
     settingsBtn: document.getElementById('m10SettingsBtn'),
+    targetPresetGroup: document.getElementById('m10TargetPresetGroup'),
+    targetInput: document.getElementById('m10TargetInput'),
     arithOpsGroup: document.getElementById('m10ArithOpsGroup'),
     fracRow: document.getElementById('m10FracRow'),
     concatSeg: document.getElementById('m10ConcatSeg'),
@@ -319,7 +329,6 @@
     chronoRafId: null,
     chronoIntervalId: null,
     recentRandomKeys: [],
-    catalogCache: new Map(),
     catalogRunId: 0,
     catalogTimer: null,
     catalogDigitCount: 4,
@@ -481,7 +490,14 @@
   }
 
   function rulesCacheKey(rules) {
-    return `${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}|${rules.allowFractions === true ? 1 : 0}|${rules.allowAdd !== false ? 1 : 0}${rules.allowSub !== false ? 1 : 0}${rules.allowMul !== false ? 1 : 0}${rules.allowDiv !== false ? 1 : 0}`;
+    return Solver.rulesKey(rules);
+  }
+
+  function syncTargetTitle(target) {
+    const t = Solver.normalizeTarget(target);
+    const name = `Make ${t}`;
+    if (el.breadcrumbTitle) el.breadcrumbTitle.textContent = name;
+    document.title = `${name} — Mini Apps — Web Tools`;
   }
 
   function formatMs(ms) {
@@ -586,6 +602,9 @@
     const r = Solver.normalizeRules(rulesInput);
     const allArithOn = r.allowAdd && r.allowSub && r.allowMul && r.allowDiv;
     const parts = [];
+    if (r.target !== Solver.DEFAULT_TARGET) {
+      parts.push(`Make ${r.target}`);
+    }
     if (!allArithOn) {
       parts.push(Solver.getStageLabel('L1', r));
     }
@@ -595,8 +614,9 @@
     if (r.squareMode === 'consume2') parts.push('x²(2消費)');
     else if (r.squareMode === 'free') parts.push('x²');
     if (r.allowDiv && r.allowFractions) {
-      if (parts.length === 0) return '四則·分数';
-      parts.push('分数');
+      parts.push(allArithOn && r.concat === 'none' && !r.allowSqrt && r.squareMode === 'off' ? '四則·分数' : '分数');
+    } else if (!parts.some((p) => p !== `Make ${r.target}`)) {
+      parts.push('四則');
     }
     return parts.length ? parts.join('·') : '四則';
   }
@@ -695,7 +715,7 @@
       if ((entry.status === 'played' || entry.status === 'solved') && entry.expr) {
         const exprLine = document.createElement('span');
         exprLine.className = 'm10-hist-expr';
-        exprLine.textContent = `${entry.expr} = 10`;
+        exprLine.textContent = `${entry.expr} = ${entry.rules.target}`;
         mainBtn.appendChild(exprLine);
       }
 
@@ -742,6 +762,7 @@
     const targetRulesKey = Play.rulesKey(entry.rules);
     if (curRulesKey !== targetRulesKey) {
       state.settings = Object.assign({}, state.settings, {
+        target: Solver.normalizeTarget(entry.rules.target),
         concat: entry.rules.concat,
         allowSqrt: entry.rules.allowSqrt,
         squareMode: entry.rules.squareMode,
@@ -791,7 +812,7 @@
       el.stageBadge.className = 't3-badge m10-stage-badge is-l1';
       el.resultNote.hidden = true;
       el.exprMain.classList.remove('is-unsolved');
-      el.exprMain.textContent = `${entry.expr} = 10`;
+      el.exprMain.textContent = `${entry.expr} = ${entry.rules.target}`;
       el.exprBreakdown.hidden = true;
       el.exprBreakdown.textContent = '';
       el.unsolvedActions.hidden = true;
@@ -993,9 +1014,9 @@
 
     if (s.outcome && s.outcome.status === 'solved') {
       el.playOutcome.hidden = false;
-      el.playOutcomeBadge.textContent = '10 完成';
+      el.playOutcomeBadge.textContent = `${s.rules.target} 完成`;
       el.playOutcomeBadge.className = 't3-badge m10-stage-badge is-l1';
-      renderHighlightedExpr(el.playOutcomeExpr, el.playOutcomeBreakdown, s.outcome);
+      renderHighlightedExpr(el.playOutcomeExpr, el.playOutcomeBreakdown, s.outcome, s.rules.target);
 
       const notes = [];
       if (state.quizMode && state.settings.showTimer !== false && state.chronoStatus === 'cleared' && Number.isFinite(state.chronoElapsedMs)) {
@@ -1013,7 +1034,7 @@
       el.playOutcomeActions.hidden = false;
     } else if (s.outcome && s.outcome.status === 'not_ten') {
       el.playOutcome.hidden = false;
-      el.playOutcomeBadge.textContent = `${s.outcome.valueText} ≠ 10`;
+      el.playOutcomeBadge.textContent = `${s.outcome.valueText} ≠ ${s.rules.target}`;
       el.playOutcomeBadge.className = 't3-badge m10-stage-badge is-ext';
       el.playOutcomeExpr.textContent = `${s.outcome.expr} = ${s.outcome.valueText}`;
     } else {
@@ -1461,7 +1482,7 @@
   function handleHintTryExt() {
     if (!state.normalized.ok) return;
     const digits = state.normalized.digits;
-    const extRules = Solver.normalizeRules(TEMP_EXT_RULES);
+    const extRules = withRules(getRules(state.settings), TEMP_EXT_PATCH);
     state.hintSession = computeHintSession(digits, extRules, true);
     renderHintCard();
     scrollToElement(el.hintCard, 'smooth');
@@ -1474,8 +1495,10 @@
     return { label: '解なし', cls: 'is-unsolved' };
   }
 
-  function renderHighlightedExpr(exprEl, breakdownEl, sol) {
+  function renderHighlightedExpr(exprEl, breakdownEl, sol, targetInput) {
     if (!exprEl || !sol) return;
+    const target = Solver.normalizeTarget(targetInput !== undefined ? targetInput : (sol.target !== undefined ? sol.target : state.settings.target));
+    const eqTail = ` = ${target}`;
     exprEl.textContent = '';
     if (breakdownEl) {
       breakdownEl.hidden = true;
@@ -1484,7 +1507,7 @@
     const plan = (sol.ast && Solver.buildHighlightPlan) ? Solver.buildHighlightPlan(sol.ast) : null;
     if (plan) {
       appendTokens(exprEl, plan.mainTokens);
-      exprEl.appendChild(document.createTextNode(' = 10'));
+      exprEl.appendChild(document.createTextNode(eqTail));
       if (breakdownEl && plan.steps && plan.steps.length > 0) {
         for (let s = 0; s < plan.steps.length; s += 1) {
           const line = document.createElement('div');
@@ -1492,16 +1515,16 @@
           line.appendChild(document.createTextNode('= '));
           appendTokens(line, plan.steps[s]);
           if (s === plan.steps.length - 1) {
-            line.appendChild(document.createTextNode(' = 10'));
+            line.appendChild(document.createTextNode(eqTail));
           }
           breakdownEl.appendChild(line);
         }
         breakdownEl.hidden = false;
       }
     } else {
-      exprEl.textContent = `${sol.expr} = 10`;
+      exprEl.textContent = `${sol.expr}${eqTail}`;
       if (breakdownEl && sol.ast && Solver.formatBreakdown) {
-        const breakdown = Solver.formatBreakdown(sol.ast);
+        const breakdown = Solver.formatBreakdown(sol.ast, target);
         if (breakdown) {
           breakdownEl.textContent = breakdown;
           breakdownEl.hidden = false;
@@ -1657,6 +1680,21 @@
 
   function syncSettingsControls() {
     const s = state.settings;
+    const curTarget = Solver.normalizeTarget(s.target);
+    syncTargetTitle(curTarget);
+    if (el.targetPresetGroup) {
+      let matchedPreset = false;
+      el.targetPresetGroup.querySelectorAll('[data-target-preset]').forEach((btn) => {
+        const active = Number(btn.getAttribute('data-target-preset')) === curTarget;
+        if (active) matchedPreset = true;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+      if (el.targetInput) {
+        el.targetInput.value = String(curTarget);
+        el.targetInput.classList.toggle('is-custom', !matchedPreset);
+      }
+    }
     if (el.arithOpsGroup) {
       el.arithOpsGroup.querySelectorAll('[data-arith-op]').forEach((btn) => {
         const key = btn.getAttribute('data-arith-op');
@@ -1978,7 +2016,7 @@
       for (let i = 0; i < items.length; i += 1) {
         const li = document.createElement('li');
         li.className = 'm10-sol-item';
-        li.textContent = `${items[i].expr} = 10`;
+        li.textContent = `${items[i].expr} = ${rules.target}`;
         ul.appendChild(li);
       }
 
@@ -2477,12 +2515,12 @@
     cancelCatalogJob();
     const dc = state.catalogDigitCount;
     const rules = getRules(state.settings);
-    const cacheKey = `${dc}::${rulesCacheKey(rules)}`;
     el.catRuleBadge.textContent = formatRuleSummary(rules);
 
-    if (state.catalogCache.has(cacheKey)) {
+    const cachedItems = Solver.getCatalogCache(dc, rules);
+    if (cachedItems) {
       el.catProgress.hidden = true;
-      renderCatalogList(state.catalogCache.get(cacheKey));
+      renderCatalogList(cachedItems);
       return;
     }
 
@@ -2515,7 +2553,7 @@
           return;
         }
         state.catalogTimer = null;
-        state.catalogCache.set(cacheKey, results);
+        Solver.setCatalogCache(dc, rules, results);
         el.catProgress.hidden = true;
         renderCatalogList(results);
       } catch (err) {
@@ -2540,14 +2578,14 @@
     }
   }
 
-  function renderCatalogAlts(alts) {
+  function renderCatalogAlts(alts, target) {
     const MAX_INITIAL = 8;
     const shownCount = state.catalogAltsExpanded ? alts.length : Math.min(MAX_INITIAL, alts.length);
     el.catAltsList.textContent = '';
     for (let i = 0; i < shownCount; i += 1) {
       const li = document.createElement('li');
       li.className = 'm10-sol-item';
-      li.textContent = `${alts[i].expr} = 10`;
+      li.textContent = `${alts[i].expr} = ${target}`;
       el.catAltsList.appendChild(li);
     }
     el.catAltsCount.textContent = `${alts.length}`;
@@ -2576,27 +2614,28 @@
     el.catAltsWrap.hidden = true;
     el.catDetailFallback.hidden = true;
     el.catFallbackBreakdown.hidden = true;
+    el.catFallbackBreakdown.textContent = '';
 
     if (full.solved && full.representative) {
       el.catDetailMain.hidden = false;
       el.catDetailMeta.textContent = `主な解法 ${full.totalSolutions} パターン（${formatRuleSummary(rules)}）`;
-      renderHighlightedExpr(el.catDetailExpr, el.catDetailBreakdown, full.representative);
+      renderHighlightedExpr(el.catDetailExpr, el.catDetailBreakdown, full.representative, rules.target);
 
       const alts = full.allSolutions.slice(1);
       if (alts.length > 0) {
         el.catAltsWrap.hidden = false;
-        renderCatalogAlts(alts);
+        renderCatalogAlts(alts, rules.target);
         el.catAltsMoreBtn.onclick = () => {
           state.catalogAltsExpanded = true;
-          renderCatalogAlts(alts);
+          renderCatalogAlts(alts, rules.target);
         };
       }
     } else {
       el.catDetailMain.hidden = true;
       el.catDetailMeta.textContent = `現在のルール（${formatRuleSummary(rules)}）では解なし`;
 
-      // Fallback 1: all arithmetic + intermediate fractions ON
-      const fracRules = {
+      // Fallback 1: all arithmetic + intermediate fractions ON (preserving target)
+      const fracRules = withRules(rules, {
         concat: 'none',
         allowSqrt: false,
         squareMode: 'off',
@@ -2605,17 +2644,17 @@
         allowSub: true,
         allowMul: true,
         allowDiv: true
-      };
+      });
       const fracRes = Solver.solveSync(digits, fracRules, { mode: 'representative' });
       el.catDetailFallback.hidden = false;
       if (fracRes.solved && fracRes.representative) {
         el.catFallbackBadge.textContent = '途中分数あり（四則）';
         el.catFallbackBadge.className = 't3-badge m10-stage-badge is-ext';
         el.catFallbackExpr.classList.remove('is-unsolved');
-        renderHighlightedExpr(el.catFallbackExpr, el.catFallbackBreakdown, fracRes.representative);
+        renderHighlightedExpr(el.catFallbackExpr, el.catFallbackBreakdown, fracRes.representative, rules.target);
       } else {
-        // Fallback 2: full extensions (free concat, sqrt, consume2 square, fractions, all 4 ops)
-        const extRules = {
+        // Fallback 2: full extensions (free concat, sqrt, consume2 square, fractions, all 4 ops, preserving target)
+        const extRules = withRules(rules, {
           concat: 'free',
           allowSqrt: true,
           squareMode: 'consume2',
@@ -2624,13 +2663,13 @@
           allowSub: true,
           allowMul: true,
           allowDiv: true
-        };
+        });
         const extRes = Solver.solveSync(digits, extRules, { mode: 'representative' });
         if (extRes.solved && extRes.representative) {
           el.catFallbackBadge.textContent = requiredRuleLabel(extRes.representative);
           el.catFallbackBadge.className = 't3-badge m10-stage-badge is-ext';
           el.catFallbackExpr.classList.remove('is-unsolved');
-          renderHighlightedExpr(el.catFallbackExpr, el.catFallbackBreakdown, extRes.representative);
+          renderHighlightedExpr(el.catFallbackExpr, el.catFallbackBreakdown, extRes.representative, rules.target);
         } else {
           el.catFallbackBadge.textContent = '拡張でも解なし';
           el.catFallbackBadge.className = 't3-badge m10-stage-badge is-unsolved';
@@ -2812,7 +2851,7 @@
     });
 
     el.solveBtn.addEventListener('click', () => handleSolveClick(null));
-    el.tryExtBtn.addEventListener('click', () => handleSolveClick(TEMP_EXT_RULES));
+    el.tryExtBtn.addEventListener('click', () => handleSolveClick(withRules(getRules(state.settings), TEMP_EXT_PATCH)));
     el.randomBtn.addEventListener('click', handleRandomClick);
     el.nextInputBtn.addEventListener('click', handleNextManualFromResult);
     el.nextRandomBtn.addEventListener('click', handleNextRandomFromResult);
@@ -2892,6 +2931,46 @@
     bindRadioGroup(el.randDiffSeg, 'data-diff', (val) => {
       applySettingsChange({ randomDifficulty: val }, { preserveResult: true });
     });
+    if (el.targetPresetGroup) {
+      el.targetPresetGroup.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-target-preset]');
+        if (!btn) return;
+        const nextTarget = Solver.normalizeTarget(btn.getAttribute('data-target-preset'));
+        if (state.settings.target !== nextTarget) {
+          applySettingsChange({ target: nextTarget });
+        } else {
+          syncSettingsControls();
+        }
+      });
+    }
+    if (el.targetInput) {
+      const commitTargetInput = () => {
+        const raw = el.targetInput.value.replace(/[\uff10-\uff19]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0)).trim();
+        if (!/^[0-9]+$/.test(raw)) {
+          el.targetInput.value = String(Solver.normalizeTarget(state.settings.target));
+          return;
+        }
+        const v = Number(raw);
+        if (!Number.isInteger(v) || v < Solver.MIN_TARGET || v > Solver.MAX_TARGET) {
+          el.targetInput.value = String(Solver.normalizeTarget(state.settings.target));
+          return;
+        }
+        if (state.settings.target !== v) {
+          applySettingsChange({ target: v });
+        } else {
+          syncSettingsControls();
+        }
+      };
+      el.targetInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitTargetInput();
+          el.targetInput.blur();
+        }
+      });
+      el.targetInput.addEventListener('change', commitTargetInput);
+      el.targetInput.addEventListener('blur', commitTargetInput);
+    }
     if (el.arithOpsGroup) {
       el.arithOpsGroup.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-arith-op]');
@@ -2958,13 +3037,13 @@
           b.classList.toggle('active', active);
           b.setAttribute('aria-checked', String(active));
         });
-        const cacheKey = `${state.catalogDigitCount}::${rulesCacheKey(getRules(state.settings))}`;
-        if (state.catalogCache.has(cacheKey)) renderCatalogList(state.catalogCache.get(cacheKey));
+        const cached = Solver.getCatalogCache(state.catalogDigitCount, getRules(state.settings));
+        if (cached) renderCatalogList(cached);
       });
       el.catSearch.addEventListener('input', () => {
         state.catalogSearch = el.catSearch.value;
-        const cacheKey = `${state.catalogDigitCount}::${rulesCacheKey(getRules(state.settings))}`;
-        if (state.catalogCache.has(cacheKey)) renderCatalogList(state.catalogCache.get(cacheKey));
+        const cached = Solver.getCatalogCache(state.catalogDigitCount, getRules(state.settings));
+        if (cached) renderCatalogList(cached);
       });
       el.catGrid.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-cat-tile]');
