@@ -1,8 +1,8 @@
-/* Make 10 Mini App UI Controller v3.5.3 */
+/* Make 10 Mini App UI Controller v3.5.4 */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.3';
+  const APP_VERSION = '3.5.4';
   const SETTINGS_KEY = 'make10:settings:v2';
   const LEGACY_SETTINGS_KEY = 'make10:settings:v1';
   const TEMP_EXT_RULES = { concat: 'adjacent', allowSqrt: true, squareMode: 'consume2' };
@@ -11,8 +11,9 @@
   const MAX_PLAYBACK_LINES = 14;
 
   const Solver = global.Make10Solver;
-  if (!Solver) {
-    console.error('[Make 10] Make10Solver is not loaded.');
+  const Play = global.Make10Play;
+  if (!Solver || !Play) {
+    console.error('[Make 10] Make10Solver / Make10Play is not loaded.');
     return;
   }
 
@@ -22,6 +23,7 @@
     allowSqrt: false,
     showSignal: false,
     showHint: true,
+    saveHistory: true,
     instantReveal: false,
     randomDigits: 4,
     randomDifficulty: 'normal' // 'easy' | 'normal' | 'hard' | 'any'
@@ -45,6 +47,7 @@
           allowSqrt: parsed.allowSqrt === true,
           showSignal: parsed.showSignal === true,
           showHint: parsed.showHint !== false,
+          saveHistory: parsed.saveHistory !== false,
           instantReveal: parsed.instantReveal === true,
           randomDigits: [2, 3, 4].includes(Number(parsed.randomDigits)) ? Number(parsed.randomDigits) : 4,
           randomDifficulty
@@ -106,6 +109,7 @@
     actions: document.getElementById('m10Actions'),
     hintBtn: document.getElementById('m10HintBtn'),
     hintBadge: document.getElementById('m10HintBadge'),
+    playBtn: document.getElementById('m10PlayBtn'),
     solveBtn: document.getElementById('m10SolveBtn'),
     randomBtn: document.getElementById('m10RandomBtn'),
     randomBtnLabel: document.getElementById('m10RandomBtnLabel'),
@@ -118,6 +122,25 @@
     hintUnsolved: document.getElementById('m10HintUnsolved'),
     hintUnsolvedText: document.getElementById('m10HintUnsolvedText'),
     hintTryExtBtn: document.getElementById('m10HintTryExtBtn'),
+    playCard: document.getElementById('m10PlayCard'),
+    playStatus: document.getElementById('m10PlayStatus'),
+    playUndoBtn: document.getElementById('m10PlayUndoBtn'),
+    playResetBtn: document.getElementById('m10PlayResetBtn'),
+    playCloseBtn: document.getElementById('m10PlayCloseBtn'),
+    playSteps: document.getElementById('m10PlaySteps'),
+    playBlocks: document.getElementById('m10PlayBlocks'),
+    playOps: document.getElementById('m10PlayOps'),
+    playExtOps: document.getElementById('m10PlayExtOps'),
+    opConcat: document.getElementById('m10OpConcat'),
+    opSqrt: document.getElementById('m10OpSqrt'),
+    opSq: document.getElementById('m10OpSq'),
+    playFeedback: document.getElementById('m10PlayFeedback'),
+    playOutcome: document.getElementById('m10PlayOutcome'),
+    playOutcomeBadge: document.getElementById('m10PlayOutcomeBadge'),
+    playOutcomeNote: document.getElementById('m10PlayOutcomeNote'),
+    playOutcomeExpr: document.getElementById('m10PlayOutcomeExpr'),
+    playOutcomeActions: document.getElementById('m10PlayOutcomeActions'),
+    playShowAllBtn: document.getElementById('m10PlayShowAllBtn'),
     terminal: document.getElementById('m10Terminal'),
     termDot: document.getElementById('m10TermDot'),
     termTitle: document.getElementById('m10TermTitle'),
@@ -147,12 +170,22 @@
     nextInputBtn: document.getElementById('m10NextInputBtn'),
     nextRandomBtn: document.getElementById('m10NextRandomBtn'),
     nextRandomLabel: document.getElementById('m10NextRandomLabel'),
+    resultCard: document.querySelector('#m10Result .m10-result-card'),
+    historyBtn: document.getElementById('m10HistoryBtn'),
+    historyPopover: document.getElementById('make10HistoryPopover'),
+    historyCount: document.getElementById('m10HistoryCount'),
+    historyClearBtn: document.getElementById('m10HistoryClearBtn'),
+    historyCloseBtn: document.getElementById('m10HistoryCloseBtn'),
+    historyOffNote: document.getElementById('m10HistoryOffNote'),
+    historyEmpty: document.getElementById('m10HistoryEmpty'),
+    historyList: document.getElementById('m10HistoryList'),
     settingsBtn: document.getElementById('m10SettingsBtn'),
     concatSeg: document.getElementById('m10ConcatSeg'),
     squareSeg: document.getElementById('m10SquareSeg'),
     sqrtToggle: document.getElementById('m10SqrtToggle'),
     signalToggle: document.getElementById('m10SignalToggle'),
     hintToggle: document.getElementById('m10HintToggle'),
+    historyToggle: document.getElementById('m10HistoryToggle'),
     instantToggle: document.getElementById('m10InstantToggle'),
     randDigitsSeg: document.getElementById('m10RandDigitsSeg'),
     randDiffSeg: document.getElementById('m10RandDiffSeg'),
@@ -180,6 +213,16 @@
     signalStage: null,
     hintCache: new Map(),
     hintSession: null,
+    history: Play.History.loadHistory(global.localStorage),
+    playOpen: false,
+    playSession: null,
+    playSelectedId: null,
+    playPendingOp: null,
+    playFeedback: '',
+    playMatch: null,
+    playResultActive: false,
+    suppressBlurRecord: false,
+    suppressBlurTimer: null,
     currentResult: null,
     renderedCount: 0,
     allOpen: false,
@@ -213,6 +256,7 @@
       state.rouletteTimer = null;
     }
     el.plate.classList.remove('is-spinning');
+    if (el.playCard) el.playCard.inert = false;
     el.roulette.hidden = true;
     el.roulette.textContent = '';
   }
@@ -262,6 +306,7 @@
     el.termBody.hidden = false;
 
     el.result.hidden = true;
+    if (el.resultCard) el.resultCard.hidden = false;
     el.stageBadge.textContent = '';
     el.stageBadge.className = 't3-badge m10-stage-badge';
     el.resultNote.hidden = true;
@@ -283,6 +328,607 @@
     el.allGroups.textContent = '';
     el.allMoreWrap.hidden = true;
     el.nextBar.hidden = true;
+    state.playResultActive = false;
+  }
+
+  /* ======================================================================
+   * Interactive Block Workbench & History Helpers
+   * ====================================================================== */
+  function formatRuleSummary(rulesInput) {
+    const r = Solver.normalizeRules(rulesInput);
+    const parts = [];
+    if (r.concat === 'adjacent') parts.push('連結');
+    else if (r.concat === 'free') parts.push('自由連結');
+    if (r.allowSqrt) parts.push('√');
+    if (r.squareMode === 'consume2') parts.push('x²(2消費)');
+    else if (r.squareMode === 'free') parts.push('x²');
+    return parts.length ? parts.join('·') : '四則';
+  }
+
+  function recordHistory(raw) {
+    if (!state.settings.saveHistory) return;
+    state.history = Play.History.upsertEntry(state.history, Object.assign({
+      timestamp: Date.now()
+    }, raw));
+    Play.History.saveHistory(global.localStorage, state.history);
+    renderHistoryPopover();
+  }
+
+  function renderHistoryPopover() {
+    el.historyOffNote.hidden = state.settings.saveHistory !== false;
+    const list = state.history;
+    el.historyCount.textContent = list.length > 0 ? String(list.length) : '';
+    el.historyClearBtn.hidden = list.length === 0;
+    el.historyEmpty.hidden = list.length > 0;
+    el.historyList.textContent = '';
+
+    const statusLabels = {
+      played: '自力',
+      solved: '解答済',
+      unsolved: '解なし',
+      pending: '未回答'
+    };
+
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i];
+      const li = document.createElement('li');
+      li.className = 'm10-hist-row';
+
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'm10-hist-main';
+      mainBtn.setAttribute('data-hist-id', entry.id);
+
+      const top = document.createElement('div');
+      top.className = 'm10-hist-top';
+
+      const digitsSpan = document.createElement('span');
+      digitsSpan.className = 'm10-hist-digits';
+      digitsSpan.textContent = entry.digits;
+
+      const badge = document.createElement('span');
+      badge.className = `m10-hist-badge is-${entry.status}`;
+      badge.textContent = statusLabels[entry.status] || '未回答';
+
+      if (entry.source === 'random') {
+        const srcSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        srcSvg.setAttribute('class', 'm10-hist-src-ico');
+        srcSvg.setAttribute('viewBox', '0 0 24 24');
+        srcSvg.setAttribute('fill', 'none');
+        srcSvg.setAttribute('stroke', 'currentColor');
+        srcSvg.setAttribute('stroke-width', '2');
+        srcSvg.setAttribute('stroke-linecap', 'round');
+        srcSvg.setAttribute('stroke-linejoin', 'round');
+        srcSvg.setAttribute('aria-hidden', 'true');
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('width', '18');
+        rect.setAttribute('height', '18');
+        rect.setAttribute('x', '3');
+        rect.setAttribute('y', '3');
+        rect.setAttribute('rx', '3');
+        srcSvg.appendChild(rect);
+        for (const [cx, cy] of [['8.5', '8.5'], ['15.5', '15.5'], ['12', '12']]) {
+          const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          dot.setAttribute('cx', cx);
+          dot.setAttribute('cy', cy);
+          dot.setAttribute('r', '1.1');
+          dot.setAttribute('fill', 'currentColor');
+          dot.setAttribute('stroke', 'none');
+          srcSvg.appendChild(dot);
+        }
+        top.appendChild(digitsSpan);
+        top.appendChild(srcSvg);
+      } else {
+        top.appendChild(digitsSpan);
+      }
+
+      const ruleSpan = document.createElement('span');
+      ruleSpan.className = 'm10-hist-rule';
+      ruleSpan.textContent = formatRuleSummary(entry.rules);
+
+      top.appendChild(badge);
+      top.appendChild(ruleSpan);
+      mainBtn.appendChild(top);
+
+      if ((entry.status === 'played' || entry.status === 'solved') && entry.expr) {
+        const exprLine = document.createElement('span');
+        exprLine.className = 'm10-hist-expr';
+        exprLine.textContent = `${entry.expr} = 10`;
+        mainBtn.appendChild(exprLine);
+      }
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'm10-hist-del';
+      delBtn.setAttribute('data-hist-del', entry.id);
+      delBtn.setAttribute('aria-label', `${entry.digits} を削除`);
+      delBtn.title = '削除';
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p1.setAttribute('d', 'M18 6 6 18');
+      const p2 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p2.setAttribute('d', 'm6 6 12 12');
+      svg.appendChild(p1);
+      svg.appendChild(p2);
+      delBtn.appendChild(svg);
+
+      li.appendChild(mainBtn);
+      li.appendChild(delBtn);
+      el.historyList.appendChild(li);
+    }
+  }
+
+  function restoreHistoryEntry(entry) {
+    if (!entry) return;
+    if (el.historyPopover.classList.contains('open')) {
+      el.historyCloseBtn.click();
+    }
+
+    cancelActiveRuns();
+    resetResultView();
+    resetHintView();
+    resetPlayView();
+
+    const curRulesKey = Play.rulesKey(getRules(state.settings));
+    const targetRulesKey = Play.rulesKey(entry.rules);
+    if (curRulesKey !== targetRulesKey) {
+      state.settings = Object.assign({}, state.settings, {
+        concat: entry.rules.concat,
+        allowSqrt: entry.rules.allowSqrt,
+        squareMode: entry.rules.squareMode
+      });
+      saveSettings(state.settings);
+      syncSettingsControls();
+      if (global.KonLabT3 && typeof global.KonLabT3.showToast === 'function') {
+        global.KonLabT3.showToast(`ルールを復元: ${formatRuleSummary(entry.rules)}`, 'info');
+      }
+    }
+
+    state.quizMode = entry.source === 'random';
+    el.input.value = entry.digits;
+    updateInputUI(entry.digits);
+    scheduleSignalCheck();
+    scrollToPlateTop(true);
+
+    const rules = getRules(state.settings);
+    if (entry.status === 'pending') {
+      return;
+    }
+
+    const res = Solver.solveSync(entry.digits, rules, { mode: 'representative' });
+    state.currentResult = res;
+
+    if (entry.status === 'played' && entry.expr) {
+      el.result.hidden = false;
+      if (el.resultCard) el.resultCard.hidden = false;
+      el.stageBadge.textContent = '自力クリア';
+      el.stageBadge.className = 't3-badge m10-stage-badge is-l1';
+      el.resultNote.hidden = true;
+      el.exprMain.classList.remove('is-unsolved');
+      el.exprMain.textContent = `${entry.expr} = 10`;
+      el.exprBreakdown.hidden = true;
+      el.exprBreakdown.textContent = '';
+      el.unsolvedActions.hidden = true;
+      el.allWrap.hidden = !res.solved;
+      el.allToggleBtn.hidden = false;
+      el.allToggleBtn.disabled = false;
+      el.allCancelBtn.hidden = true;
+      updateAllSolutionsButtonText(res);
+      updateNextBar();
+      return;
+    }
+
+    renderResultCard(res, rules, false);
+  }
+
+  function closePlayCardOnly() {
+    state.playOpen = false;
+    el.playCard.hidden = true;
+    el.playBtn.classList.remove('is-active');
+    el.playBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function resetPlayView() {
+    closePlayCardOnly();
+    state.playSession = null;
+    state.playSelectedId = null;
+    state.playPendingOp = null;
+    state.playFeedback = '';
+    state.playMatch = null;
+    if (state.playResultActive) {
+      state.playResultActive = false;
+      state.allOpen = false;
+      el.result.hidden = true;
+      if (el.resultCard) el.resultCard.hidden = false;
+      el.allWrap.hidden = true;
+      el.allPanel.hidden = true;
+      el.allCancelBtn.hidden = true;
+      el.nextBar.hidden = true;
+    }
+    el.playShowAllBtn.disabled = false;
+    el.playSteps.hidden = true;
+    el.playSteps.textContent = '';
+    el.playBlocks.textContent = '';
+    el.playFeedback.hidden = true;
+    el.playFeedback.textContent = '';
+    el.playOutcome.hidden = true;
+    el.playOutcomeActions.hidden = true;
+    el.playUndoBtn.disabled = true;
+    el.playResetBtn.disabled = true;
+  }
+
+  function syncPlaySelection() {
+    const s = state.playSession;
+    if (!s) {
+      state.playSelectedId = null;
+      state.playPendingOp = null;
+      return;
+    }
+    if (s.blocks.length === 1) {
+      if (s.outcome && s.outcome.status === 'can_unary') {
+        state.playSelectedId = s.blocks[0].id;
+        state.playPendingOp = null;
+      } else {
+        state.playSelectedId = null;
+        state.playPendingOp = null;
+      }
+      return;
+    }
+    if (state.playSelectedId !== null && !Play.findTile(s, state.playSelectedId)) {
+      state.playSelectedId = null;
+      state.playPendingOp = null;
+    }
+  }
+
+  function renderPlayCard() {
+    const s = state.playSession;
+    if (!state.playOpen || !s) return;
+
+    syncPlaySelection();
+
+    const rules = s.rules;
+    const hasConcat = rules.concat !== 'none';
+    const hasSqrt = rules.allowSqrt;
+    const hasSq = rules.squareMode !== 'off';
+    el.playExtOps.hidden = !(hasConcat || hasSqrt || hasSq);
+    el.opConcat.hidden = !hasConcat;
+    el.opSqrt.hidden = !hasSqrt;
+    el.opSq.hidden = !hasSq;
+
+    el.playUndoBtn.disabled = s.undoStack.length === 0;
+    el.playResetBtn.disabled = s.steps.length === 0;
+
+    // Status text
+    if (s.outcome && s.outcome.status === 'solved') {
+      el.playStatus.textContent = `${s.steps.length} 手で完成`;
+    } else if (s.outcome && s.outcome.status === 'not_ten') {
+      el.playStatus.textContent = `結果 ${s.outcome.valueText}`;
+    } else if (s.outcome && s.outcome.status === 'can_unary') {
+      el.playStatus.textContent = '√ / x² が使えます';
+    } else if (state.playSelectedId !== null && state.playPendingOp !== null) {
+      el.playStatus.textContent = '2つ目の数字を選ぶ';
+    } else if (state.playSelectedId !== null) {
+      el.playStatus.textContent = '記号を選ぶ';
+    } else {
+      el.playStatus.textContent = `残り ${s.blocks.length} 枚`;
+    }
+
+    // Steps strip
+    el.playSteps.textContent = '';
+    if (s.steps.length > 0) {
+      for (let i = 0; i < s.steps.length; i += 1) {
+        const chip = document.createElement('span');
+        chip.className = 'm10-play-step-chip';
+        chip.textContent = s.steps[i].text;
+        el.playSteps.appendChild(chip);
+      }
+      el.playSteps.hidden = false;
+    } else {
+      el.playSteps.hidden = true;
+    }
+
+    // Blocks grid
+    el.playBlocks.style.setProperty('--m10-cols', String(Math.max(1, Math.min(4, s.blocks.length))));
+    el.playBlocks.textContent = '';
+    const selectedTile = state.playSelectedId !== null ? Play.findTile(s, state.playSelectedId) : null;
+
+    for (let i = 0; i < s.blocks.length; i += 1) {
+      const tile = s.blocks[i];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'm10-block';
+      btn.setAttribute('data-tile-id', String(tile.id));
+      btn.setAttribute('aria-pressed', String(tile.id === state.playSelectedId));
+
+      if (tile.id === state.playSelectedId) btn.classList.add('is-selected');
+      if (tile.id === s.lastMergedId) btn.classList.add('is-merged');
+      if (s.outcome && s.outcome.status === 'solved') btn.classList.add('is-solved');
+      else if (s.outcome && s.outcome.status === 'not_ten') btn.classList.add('is-not-ten');
+
+      if (selectedTile && state.playPendingOp === 'concat' && tile.id !== selectedTile.id) {
+        if (!Play.canConcatPair(selectedTile, tile, rules).ok) {
+          btn.classList.add('is-dim');
+        }
+      }
+
+      const valSpan = document.createElement('span');
+      valSpan.className = 'm10-block-val';
+      if (tile.label.length >= 6) valSpan.classList.add('is-tiny');
+      else if (tile.label.length >= 4) valSpan.classList.add('is-compact');
+      valSpan.textContent = tile.label;
+      btn.appendChild(valSpan);
+
+      if (tile.origin) {
+        const originSpan = document.createElement('span');
+        originSpan.className = 'm10-block-origin';
+        originSpan.textContent = tile.origin;
+        btn.appendChild(originSpan);
+      }
+
+      const ariaOrigin = tile.origin ? ` (${tile.origin})` : '';
+      btn.setAttribute('aria-label', `${tile.label}${ariaOrigin}`);
+      el.playBlocks.appendChild(btn);
+    }
+
+    // Operators enable/active state
+    const allowed = state.playSelectedId !== null
+      ? Play.getAllowedOpsForTile(s, state.playSelectedId)
+      : { bin: false, concat: false, sqrt: false, sq: false };
+    el.playOps.querySelectorAll('.m10-op-btn').forEach((btn) => {
+      const op = btn.getAttribute('data-play-op');
+      let enabled = false;
+      if (op === 'concat') enabled = allowed.concat;
+      else if (op === 'sqrt') enabled = allowed.sqrt;
+      else if (op === 'sq') enabled = allowed.sq;
+      else enabled = allowed.bin;
+      btn.disabled = !enabled;
+      const isActive = op === state.playPendingOp;
+      btn.classList.toggle('is-active', isActive);
+      if (op !== 'sqrt' && op !== 'sq') {
+        btn.setAttribute('aria-pressed', String(isActive));
+      }
+    });
+
+    // Inline feedback
+    if (state.playFeedback) {
+      el.playFeedback.textContent = state.playFeedback;
+      el.playFeedback.hidden = false;
+    } else {
+      el.playFeedback.textContent = '';
+      el.playFeedback.hidden = true;
+    }
+
+    // Outcome panel
+    el.playOutcome.classList.remove('is-solved', 'is-not-ten');
+    el.playOutcomeNote.hidden = true;
+    el.playOutcomeActions.hidden = true;
+
+    if (s.outcome && s.outcome.status === 'solved') {
+      el.playOutcome.hidden = false;
+      el.playOutcome.classList.add('is-solved');
+      el.playOutcomeBadge.textContent = '10 完成';
+      el.playOutcomeBadge.className = 't3-badge m10-stage-badge is-l1';
+      el.playOutcomeExpr.textContent = `${s.outcome.expr} = 10`;
+
+      if (state.playMatch) {
+        const notes = [];
+        if (state.playMatch.isRepresentative) notes.push('代表解と一致');
+        else if (state.playMatch.hasShallower) notes.push('四則・より浅い別解あり');
+        if (state.playMatch.shallowTotal > 1) notes.push(`全 ${state.playMatch.shallowTotal} 通り以上`);
+        if (notes.length > 0) {
+          el.playOutcomeNote.textContent = notes.join(' · ');
+          el.playOutcomeNote.hidden = false;
+        }
+      }
+      el.playOutcomeActions.hidden = false;
+    } else if (s.outcome && s.outcome.status === 'not_ten') {
+      el.playOutcome.hidden = false;
+      el.playOutcome.classList.add('is-not-ten');
+      el.playOutcomeBadge.textContent = `${s.outcome.valueText} ≠ 10`;
+      el.playOutcomeBadge.className = 't3-badge m10-stage-badge is-ext';
+      el.playOutcomeExpr.textContent = `${s.outcome.expr} = ${s.outcome.valueText}`;
+    } else {
+      el.playOutcome.hidden = true;
+    }
+  }
+
+  function afterPlayMutation() {
+    state.playMatch = null;
+    const s = state.playSession;
+    if (s && s.outcome && s.outcome.status === 'solved') {
+      state.playMatch = Play.matchWithSolver(s.outcome, s.digits, s.rules);
+      recordHistory({
+        digits: s.digits,
+        rules: s.rules,
+        source: state.quizMode ? 'random' : 'manual',
+        status: 'played',
+        expr: s.outcome.expr,
+        stage: s.outcome.stage
+      });
+      state.playResultActive = true;
+      el.result.hidden = false;
+      if (el.resultCard) el.resultCard.hidden = true;
+      el.allWrap.hidden = true;
+      updateNextBar();
+    } else if (state.playResultActive) {
+      state.playResultActive = false;
+      state.allOpen = false;
+      if (state.allAbort) {
+        state.allAbort.abort();
+        state.allAbort = null;
+      }
+      el.result.hidden = true;
+      if (el.resultCard) el.resultCard.hidden = false;
+      el.allWrap.hidden = true;
+      el.allPanel.hidden = true;
+      el.allCancelBtn.hidden = true;
+      el.playShowAllBtn.disabled = false;
+      el.nextBar.hidden = true;
+    }
+  }
+
+  function handlePlayToggle() {
+    if (!state.normalized.ok) return;
+    el.input.blur();
+    closeSignalLegend();
+
+    if (state.playOpen) {
+      closePlayCardOnly();
+      return;
+    }
+
+    const digits = state.normalized.digits;
+    const rules = getRules(state.settings);
+    recordHistory({
+      digits,
+      rules,
+      source: state.quizMode ? 'random' : 'manual',
+      status: 'pending'
+    });
+
+    if (!state.playSession || state.playSession.digits !== digits || Play.rulesKey(state.playSession.rules) !== Play.rulesKey(rules)) {
+      state.playSession = Play.createSession(digits, rules);
+      state.playSelectedId = null;
+      state.playPendingOp = null;
+      state.playFeedback = '';
+      state.playMatch = null;
+    }
+
+    state.playOpen = true;
+    el.playCard.hidden = false;
+    el.playBtn.classList.add('is-active');
+    el.playBtn.setAttribute('aria-expanded', 'true');
+    renderPlayCard();
+    scrollToElement(el.playCard, 'smooth');
+  }
+
+  function handlePlayTileClick(tileId) {
+    const s = state.playSession;
+    if (!s) return;
+    state.playFeedback = '';
+
+    if (s.blocks.length === 1) {
+      renderPlayCard();
+      return;
+    }
+
+    if (state.playSelectedId !== null && state.playPendingOp !== null) {
+      if (tileId === state.playSelectedId) {
+        state.playSelectedId = null;
+        state.playPendingOp = null;
+        renderPlayCard();
+        return;
+      }
+      const res = state.playPendingOp === 'concat'
+        ? Play.applyConcat(s, state.playSelectedId, tileId)
+        : Play.applyBinary(s, state.playSelectedId, state.playPendingOp, tileId);
+      if (!res.ok) {
+        state.playFeedback = res.error || '計算できません';
+        renderPlayCard();
+        return;
+      }
+      state.playSession = res.session;
+      state.playSelectedId = null;
+      state.playPendingOp = null;
+      afterPlayMutation();
+      renderPlayCard();
+      return;
+    }
+
+    if (state.playSelectedId === tileId) {
+      state.playSelectedId = null;
+    } else {
+      state.playSelectedId = tileId;
+      state.playPendingOp = null;
+    }
+    renderPlayCard();
+  }
+
+  function handlePlayOpClick(op) {
+    const s = state.playSession;
+    if (!s) return;
+    state.playFeedback = '';
+
+    if (state.playSelectedId === null) {
+      if (s.blocks.length === 1) {
+        state.playSelectedId = s.blocks[0].id;
+      } else {
+        state.playFeedback = '先に数字ブロックを選んでください';
+        renderPlayCard();
+        return;
+      }
+    }
+
+    if (op === 'sqrt' || op === 'sq') {
+      const res = Play.applyUnary(s, state.playSelectedId, op);
+      if (!res.ok) {
+        state.playFeedback = res.error || '適用できません';
+        renderPlayCard();
+        return;
+      }
+      state.playSession = res.session;
+      state.playSelectedId = null;
+      state.playPendingOp = null;
+      afterPlayMutation();
+      renderPlayCard();
+      return;
+    }
+
+    state.playPendingOp = state.playPendingOp === op ? null : op;
+    renderPlayCard();
+  }
+
+  function handlePlayUndo() {
+    if (!state.playSession || state.playSession.undoStack.length === 0) return;
+    state.playSession = Play.undo(state.playSession);
+    state.playSelectedId = null;
+    state.playPendingOp = null;
+    state.playFeedback = '';
+    afterPlayMutation();
+    renderPlayCard();
+  }
+
+  function handlePlayReset() {
+    if (!state.playSession) return;
+    state.playSession = Play.reset(state.playSession);
+    state.playSelectedId = null;
+    state.playPendingOp = null;
+    state.playFeedback = '';
+    afterPlayMutation();
+    renderPlayCard();
+  }
+
+  function handlePlayShowAll() {
+    if (!state.playSession) return;
+    if (state.allAbort) return;
+    const digits = state.playSession.digits;
+    const rules = state.playSession.rules;
+    const sameProblem = state.currentResult
+      && state.currentResult.digits === digits
+      && Play.rulesKey(state.currentResult.rules) === Play.rulesKey(rules);
+    if (state.allOpen && sameProblem && !el.allPanel.hidden) {
+      scrollToElement(el.allPanel, 'smooth');
+      return;
+    }
+    const res = sameProblem ? state.currentResult : Solver.solveSync(digits, rules, { mode: 'representative' });
+    state.currentResult = res;
+    state.activeRulesOverride = null;
+    state.playResultActive = true;
+    el.result.hidden = false;
+    if (el.resultCard) el.resultCard.hidden = true;
+    el.allWrap.hidden = false;
+    el.allToggleBtn.hidden = false;
+    el.allToggleBtn.disabled = false;
+    updateAllSolutionsButtonText(res);
+    updateNextBar();
+    handleToggleAllSolutions();
   }
 
   function closeHintCardOnly() {
@@ -477,6 +1123,13 @@
     const baseRules = getRules(state.settings);
     const baseKey = `${digits}::${rulesCacheKey(baseRules)}`;
 
+    recordHistory({
+      digits,
+      rules: baseRules,
+      source: state.quizMode ? 'random' : 'manual',
+      status: 'pending'
+    });
+
     if (state.hintSession && state.hintSession.baseKey === baseKey) {
       if (el.hintCard.hidden) {
         renderHintCard();
@@ -623,6 +1276,7 @@
     state.normalized = norm;
     el.solveBtn.disabled = !norm.ok;
     el.hintBtn.disabled = !norm.ok;
+    el.playBtn.disabled = !norm.ok;
 
     let feedbackMsg = '';
     let isInvalid = false;
@@ -653,6 +1307,7 @@
     cancelActiveRuns();
     resetResultView();
     resetHintView();
+    resetPlayView();
     updateInputUI(el.input.value);
     scheduleSignalCheck();
   }
@@ -674,6 +1329,7 @@
     el.sqrtToggle.checked = s.allowSqrt;
     el.signalToggle.checked = s.showSignal;
     el.hintToggle.checked = s.showHint !== false;
+    el.historyToggle.checked = s.saveHistory !== false;
     el.instantToggle.checked = s.instantReveal;
     setRadioUI(el.randDigitsSeg, 'data-digits', s.randomDigits);
     setRadioUI(el.randDiffSeg, 'data-diff', s.randomDifficulty);
@@ -687,6 +1343,7 @@
     if (!(opts && opts.preserveResult)) {
       resetResultView();
       resetHintView();
+      resetPlayView();
     }
     updateHintVisibility();
     scheduleSignalCheck();
@@ -998,6 +1655,16 @@
     el.termMeta.textContent = [opsText, formatMs(result.elapsedMs)].filter(Boolean).join(' · ');
 
     renderResultCard(result, rules, !!isTempExt);
+    if (!isTempExt) {
+      recordHistory({
+        digits: result.digits,
+        rules,
+        source: state.quizMode ? 'random' : 'manual',
+        status: result.solved ? 'solved' : 'unsolved',
+        expr: result.solved && result.representative ? result.representative.expr : null,
+        stage: result.solved ? result.shallowestStage : null
+      });
+    }
     scrollToElement(el.result, 'smooth');
   }
 
@@ -1052,6 +1719,7 @@
     cancelActiveRuns();
     resetResultView();
     resetHintView();
+    closePlayCardOnly();
 
     const rules = Solver.normalizeRules(overrideRules || getRules(state.settings));
     state.activeRulesOverride = isTempExt ? rules : null;
@@ -1149,13 +1817,14 @@
       return;
     }
 
-    const digits = state.normalized.digits;
+    const digits = (state.currentResult && state.currentResult.digits) || state.normalized.digits;
     const cacheKey = `${digits}::${rulesCacheKey(rules)}`;
     const runId = state.activeRunId;
     const abortCtrl = new AbortController();
     state.allAbort = abortCtrl;
 
     el.allToggleBtn.disabled = true;
+    if (el.playShowAllBtn) el.playShowAllBtn.disabled = true;
     el.allToggleLabel.textContent = '...';
     el.allCancelBtn.hidden = false;
 
@@ -1175,6 +1844,7 @@
       if (state.activeRunId !== runId) return;
       state.allAbort = null;
       el.allToggleBtn.disabled = false;
+      if (el.playShowAllBtn) el.playShowAllBtn.disabled = false;
       el.allCancelBtn.hidden = true;
       updateAllSolutionsButtonText(state.currentResult);
       return;
@@ -1183,6 +1853,7 @@
     if (state.activeRunId !== runId) return;
     state.allAbort = null;
     el.allToggleBtn.disabled = false;
+    if (el.playShowAllBtn) el.playShowAllBtn.disabled = false;
     el.allCancelBtn.hidden = true;
 
     if (!fullResult || fullResult.cancelled) {
@@ -1283,6 +1954,20 @@
     const finishPick = () => {
       updateInputUI(prob.digits);
       scheduleSignalCheck();
+      recordHistory({
+        digits: prob.digits,
+        rules,
+        source: 'random',
+        status: 'pending'
+      });
+      if (state.playOpen) {
+        state.playSession = Play.createSession(prob.digits, rules);
+        state.playSelectedId = null;
+        state.playPendingOp = null;
+        state.playFeedback = '';
+        state.playMatch = null;
+        renderPlayCard();
+      }
     };
 
     if (prefersReducedMotion() || state.settings.instantReveal) {
@@ -1290,11 +1975,13 @@
       return;
     }
 
-    // While spinning, keep action buttons disabled & signal pending/idle
+    // While spinning, keep action buttons & play board inactive
     el.solveBtn.disabled = true;
     el.hintBtn.disabled = true;
+    el.playBtn.disabled = true;
     if (state.settings.showSignal) setSignalVisual('pending', null);
     playRoulette(prob.digits, finishPick);
+    if (el.playCard && state.playOpen) el.playCard.inert = true;
   }
 
   function handleNextRandomFromResult() {
@@ -1314,6 +2001,7 @@
     cancelActiveRuns();
     resetResultView();
     resetHintView();
+    resetPlayView();
     el.input.value = '';
     updateInputUI('');
     scheduleSignalCheck();
@@ -1364,14 +2052,62 @@
   }
 
   function bindEvents() {
+    const blurSkipTargets = [el.clearBtn, el.randomBtn, el.settingsBtn, el.historyBtn, el.helpBtn].filter(Boolean);
+    const markSuppressBlur = () => {
+      state.suppressBlurRecord = true;
+      if (state.suppressBlurTimer != null) global.clearTimeout(state.suppressBlurTimer);
+      state.suppressBlurTimer = global.setTimeout(() => {
+        state.suppressBlurRecord = false;
+        state.suppressBlurTimer = null;
+      }, 250);
+    };
+    blurSkipTargets.forEach((btn) => {
+      btn.addEventListener('pointerdown', markSuppressBlur);
+    });
+
     el.input.addEventListener('focus', () => {
       if (el.plate.classList.contains('is-spinning')) {
         stopRoulette();
         updateInputUI(el.input.value);
         scheduleSignalCheck();
+        if (state.normalized.ok) {
+          const rules = getRules(state.settings);
+          recordHistory({
+            digits: state.normalized.digits,
+            rules,
+            source: state.quizMode ? 'random' : 'manual',
+            status: 'pending'
+          });
+          if (state.playOpen) {
+            state.playSession = Play.createSession(state.normalized.digits, rules);
+            state.playSelectedId = null;
+            state.playPendingOp = null;
+            state.playFeedback = '';
+            state.playMatch = null;
+            renderPlayCard();
+          }
+        }
       }
     });
     el.input.addEventListener('input', handleInputChange);
+    el.input.addEventListener('blur', (e) => {
+      const skip = state.suppressBlurRecord
+        || (e && e.relatedTarget && blurSkipTargets.includes(e.relatedTarget));
+      state.suppressBlurRecord = false;
+      if (state.suppressBlurTimer != null) {
+        global.clearTimeout(state.suppressBlurTimer);
+        state.suppressBlurTimer = null;
+      }
+      if (skip) return;
+      if (state.normalized.ok && !el.plate.classList.contains('is-spinning')) {
+        recordHistory({
+          digits: state.normalized.digits,
+          rules: getRules(state.settings),
+          source: state.quizMode ? 'random' : 'manual',
+          status: 'pending'
+        });
+      }
+    });
     el.input.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter') {
@@ -1385,6 +2121,7 @@
       cancelActiveRuns();
       resetResultView();
       resetHintView();
+      resetPlayView();
       el.input.value = '';
       updateInputUI('');
       scheduleSignalCheck();
@@ -1400,6 +2137,49 @@
       }
     });
     el.hintTryExtBtn.addEventListener('click', handleHintTryExt);
+
+    el.playBtn.addEventListener('click', handlePlayToggle);
+    el.playUndoBtn.addEventListener('click', handlePlayUndo);
+    el.playResetBtn.addEventListener('click', handlePlayReset);
+    el.playCloseBtn.addEventListener('click', () => {
+      closePlayCardOnly();
+      if (el.playBtn && !el.playBtn.hidden) {
+        el.playBtn.focus({ preventScroll: true });
+      }
+    });
+    el.playBlocks.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-tile-id]');
+      if (!btn) return;
+      handlePlayTileClick(Number(btn.getAttribute('data-tile-id')));
+    });
+    el.playOps.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-play-op]');
+      if (!btn || btn.disabled) return;
+      handlePlayOpClick(btn.getAttribute('data-play-op'));
+    });
+    el.playShowAllBtn.addEventListener('click', handlePlayShowAll);
+
+    el.historyList.addEventListener('click', (e) => {
+      const delBtn = e.target.closest('[data-hist-del]');
+      if (delBtn) {
+        const id = delBtn.getAttribute('data-hist-del');
+        state.history = Play.History.removeEntry(state.history, id);
+        Play.History.saveHistory(global.localStorage, state.history);
+        renderHistoryPopover();
+        return;
+      }
+      const mainBtn = e.target.closest('[data-hist-id]');
+      if (mainBtn) {
+        const id = mainBtn.getAttribute('data-hist-id');
+        const entry = state.history.find((item) => item.id === id);
+        if (entry) restoreHistoryEntry(entry);
+      }
+    });
+    el.historyClearBtn.addEventListener('click', () => {
+      state.history = Play.History.clearHistory();
+      Play.History.saveHistory(global.localStorage, state.history);
+      renderHistoryPopover();
+    });
 
     el.solveBtn.addEventListener('click', () => handleSolveClick(null));
     el.tryExtBtn.addEventListener('click', () => handleSolveClick(TEMP_EXT_RULES));
@@ -1426,7 +2206,7 @@
     el.allMoreBtn.addEventListener('click', () => {
       if (!state.currentResult) return;
       state.renderedCount = Math.min(state.renderedCount + PAGE_SIZE, state.currentResult.allSolutions.length);
-      renderAllSolutionsPanel(state.currentResult, getRules(state.settings), false);
+      renderAllSolutionsPanel(state.currentResult, state.activeRulesOverride || getRules(state.settings), false);
     });
 
     el.signalBtn.addEventListener('click', (e) => {
@@ -1444,12 +2224,20 @@
       if (e.key === 'Escape') {
         if (el.helpModal.classList.contains('open')) {
           closeHelpModal();
-        } else if (!el.signalLegend.hidden) {
+          return;
+        }
+        if (e.defaultPrevented || document.querySelector('.t3-floating-popover.open')) {
+          return;
+        }
+        if (!el.signalLegend.hidden) {
           closeSignalLegend();
           el.signalBtn.focus({ preventScroll: true });
         } else if (!el.hintCard.hidden) {
           closeHintCardOnly();
           el.hintBtn.focus({ preventScroll: true });
+        } else if (!el.playCard.hidden) {
+          closePlayCardOnly();
+          el.playBtn.focus({ preventScroll: true });
         }
       }
     });
@@ -1474,6 +2262,10 @@
     });
     el.hintToggle.addEventListener('change', () => {
       applySettingsChange({ showHint: el.hintToggle.checked }, { preserveResult: true });
+    });
+    el.historyToggle.addEventListener('change', () => {
+      applySettingsChange({ saveHistory: el.historyToggle.checked }, { preserveResult: true });
+      renderHistoryPopover();
     });
     el.instantToggle.addEventListener('change', () => {
       applySettingsChange({ instantReveal: el.instantToggle.checked }, { preserveResult: true });
@@ -1508,6 +2300,7 @@
     syncSettingsControls();
     updateSignalVisibility();
     updateHintVisibility();
+    renderHistoryPopover();
     updateInputUI(el.input.value);
     bindEvents();
   }
