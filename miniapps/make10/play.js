@@ -1,10 +1,10 @@
-/* Make 10 Interactive Play & History Engine v3.5.5
+/* Make 10 Interactive Play & History Engine v3.5.6
  * Classic JS IIFE — works in browser (window.Make10Play) and Node (module.exports).
  */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.5';
+  const APP_VERSION = '3.5.6';
   const HISTORY_KEY = 'make10:history:v1';
   const MAX_HISTORY = 40;
   const MAX_CHRONO_MS = 5999990; // 99:59.99
@@ -36,7 +36,7 @@
 
   function rulesKey(rulesInput) {
     const r = Solver.normalizeRules(rulesInput);
-    return `${r.concat}|${r.allowSqrt ? 1 : 0}|${r.squareMode}|${r.allowFractions ? 1 : 0}`;
+    return `${r.concat}|${r.allowSqrt ? 1 : 0}|${r.squareMode}|${r.allowFractions ? 1 : 0}|${r.allowAdd ? 1 : 0}${r.allowSub ? 1 : 0}${r.allowMul ? 1 : 0}${r.allowDiv ? 1 : 0}`;
   }
 
   function opSymbol(op) {
@@ -203,15 +203,20 @@
   function getAllowedOpsForTile(session, tileId) {
     const tile = findTile(session, tileId);
     if (!tile) {
-      return { bin: false, concat: false, sqrt: false, sq: false };
+      return { bin: false, add: false, sub: false, mul: false, div: false, concat: false, sqrt: false, sq: false };
     }
-    const bin = session.blocks.length >= 2;
+    const hasPair = session.blocks.length >= 2;
+    const add = hasPair && session.rules.allowAdd;
+    const sub = hasPair && session.rules.allowSub;
+    const mul = hasPair && session.rules.allowMul;
+    const div = hasPair && session.rules.allowDiv;
+    const bin = add || sub || mul || div;
     const concat = session.rules.concat !== 'none'
-      && session.blocks.length >= 2
+      && hasPair
       && session.blocks.some((other) => other.id !== tileId && canConcatPair(tile, other, session.rules).ok);
     const sqrt = canApplyUnary(session, tileId, 'sqrt').ok;
     const sq = canApplyUnary(session, tileId, 'sq').ok;
-    return { bin, concat, sqrt, sq };
+    return { bin, add, sub, mul, div, concat, sqrt, sq };
   }
 
   function evaluateOutcome(session) {
@@ -256,10 +261,17 @@
     }
 
     let val = null;
-    if (op === '+') val = Rat.add(tileA.val, tileB.val);
-    else if (op === '-') val = Rat.sub(tileA.val, tileB.val);
-    else if (op === '*') val = Rat.mul(tileA.val, tileB.val);
-    else if (op === '/') {
+    if (op === '+') {
+      if (!session.rules.allowAdd) return { ok: false, error: '「+」は設定でOFFです', session };
+      val = Rat.add(tileA.val, tileB.val);
+    } else if (op === '-') {
+      if (!session.rules.allowSub) return { ok: false, error: '「−」は設定でOFFです', session };
+      val = Rat.sub(tileA.val, tileB.val);
+    } else if (op === '*') {
+      if (!session.rules.allowMul) return { ok: false, error: '「×」は設定でOFFです', session };
+      val = Rat.mul(tileA.val, tileB.val);
+    } else if (op === '/') {
+      if (!session.rules.allowDiv) return { ok: false, error: '「÷」は設定でOFFです', session };
       if (tileB.val.n === 0n) {
         return { ok: false, error: '0では割れません', session };
       }
@@ -501,7 +513,9 @@
     const shallowList = (res.solutionsByStage && res.solutionsByStage[shallowestStage]) || [];
     const hasShallower = (STAGE_ORDER[shallowestStage] || 9) < (STAGE_ORDER[outcome.stage] || 9);
     return {
-      isRepresentative: outcome.canonicalKey === res.representative.canonicalKey,
+      isRepresentative: Solver.conceptKey
+        ? Solver.conceptKey(outcome.ast) === (res.representative.conceptKey || Solver.conceptKey(res.representative.ast))
+        : outcome.canonicalKey === res.representative.canonicalKey,
       shallowTotal: shallowList.length,
       shallowestStage,
       hasShallower,
@@ -518,7 +532,11 @@
       concat: r.concat,
       allowSqrt: r.allowSqrt,
       squareMode: r.squareMode,
-      allowFractions: r.allowFractions
+      allowFractions: r.allowFractions,
+      allowAdd: r.allowAdd,
+      allowSub: r.allowSub,
+      allowMul: r.allowMul,
+      allowDiv: r.allowDiv
     };
   }
 
@@ -544,8 +562,9 @@
     const solveTimeMs = (status === 'played' && Number.isFinite(raw.solveTimeMs) && raw.solveTimeMs >= 0)
       ? Math.min(Math.round(raw.solveTimeMs), MAX_CHRONO_MS)
       : null;
+    const keyDigits = rules.concat === 'adjacent' ? norm.digits : Solver.comboKey(norm.digits);
     return {
-      id: `${norm.digits}::${rulesKey(rules)}`,
+      id: `${keyDigits}::${rulesKey(rules)}`,
       digits: norm.digits,
       rules,
       source,

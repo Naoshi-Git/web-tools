@@ -1,11 +1,21 @@
-/* Make 10 Mini App UI Controller v3.5.5 */
+/* Make 10 Mini App UI Controller v3.5.6 */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.5';
-  const SETTINGS_KEY = 'make10:settings:v2';
+  const APP_VERSION = '3.5.6';
+  const SETTINGS_KEY = 'make10:settings:v3';
+  const PREV_SETTINGS_KEY = 'make10:settings:v2';
   const LEGACY_SETTINGS_KEY = 'make10:settings:v1';
-  const TEMP_EXT_RULES = { concat: 'adjacent', allowSqrt: true, squareMode: 'consume2', allowFractions: true };
+  const TEMP_EXT_RULES = {
+    concat: 'adjacent',
+    allowSqrt: true,
+    squareMode: 'consume2',
+    allowFractions: true,
+    allowAdd: true,
+    allowSub: true,
+    allowMul: true,
+    allowDiv: true
+  };
   const PAGE_SIZE = 50;
   const PLAYBACK_STEP_MS = 38;
   const MAX_PLAYBACK_LINES = 14;
@@ -21,7 +31,11 @@
     concat: 'none',
     squareMode: 'off', // 'off' | 'consume2' | 'free'
     allowSqrt: false,
-    allowFractions: true,
+    allowFractions: false,
+    allowAdd: true,
+    allowSub: true,
+    allowMul: true,
+    allowDiv: true,
     showSignal: false,
     showHint: true,
     saveHistory: true,
@@ -47,7 +61,11 @@
           concat: ['none', 'adjacent', 'free'].includes(parsed.concat) ? parsed.concat : 'none',
           squareMode,
           allowSqrt: parsed.allowSqrt === true,
-          allowFractions: parsed.allowFractions !== false,
+          allowFractions: parsed.allowFractions === true,
+          allowAdd: parsed.allowAdd !== false,
+          allowSub: parsed.allowSub !== false,
+          allowMul: parsed.allowMul !== false,
+          allowDiv: parsed.allowDiv !== false,
           showSignal: parsed.showSignal === true,
           showHint: parsed.showHint !== false,
           saveHistory: parsed.saveHistory !== false,
@@ -57,7 +75,20 @@
           randomDifficulty
         };
       }
-      // Migrate display/random prefs only; rule defaults start at pure arithmetic
+      // Migrate display/random prefs only; rule defaults start at integer arithmetic (ops ON, fractions OFF, extensions OFF)
+      const prevRaw = global.localStorage.getItem(PREV_SETTINGS_KEY);
+      if (prevRaw) {
+        const prev = JSON.parse(prevRaw);
+        return Object.assign({}, DEFAULT_SETTINGS, {
+          showSignal: prev.showSignal === true,
+          showHint: prev.showHint !== false,
+          saveHistory: prev.saveHistory !== false,
+          showTimer: prev.showTimer !== false,
+          instantReveal: prev.instantReveal === true,
+          randomDigits: [2, 3, 4].includes(Number(prev.randomDigits)) ? Number(prev.randomDigits) : 4,
+          randomDifficulty: ['easy', 'normal', 'hard', 'any'].includes(prev.randomDifficulty) ? prev.randomDifficulty : 'normal'
+        });
+      }
       const legacyRaw = global.localStorage.getItem(LEGACY_SETTINGS_KEY);
       if (legacyRaw) {
         const legacy = JSON.parse(legacyRaw);
@@ -87,7 +118,11 @@
       concat: settings.concat,
       allowSqrt: settings.allowSqrt,
       squareMode: settings.squareMode,
-      allowFractions: settings.allowFractions !== false
+      allowFractions: settings.allowFractions === true,
+      allowAdd: settings.allowAdd !== false,
+      allowSub: settings.allowSub !== false,
+      allowMul: settings.allowMul !== false,
+      allowDiv: settings.allowDiv !== false
     });
   }
 
@@ -115,6 +150,7 @@
     signalLegend: document.getElementById('m10SignalLegend'),
     legendGreenText: document.getElementById('m10LegendGreenText'),
     legendYellowText: document.getElementById('m10LegendYellowText'),
+    legendRedText: document.getElementById('m10LegendRedText'),
     actions: document.getElementById('m10Actions'),
     hintBtn: document.getElementById('m10HintBtn'),
     hintBadge: document.getElementById('m10HintBadge'),
@@ -148,6 +184,7 @@
     playOutcomeBadge: document.getElementById('m10PlayOutcomeBadge'),
     playOutcomeNote: document.getElementById('m10PlayOutcomeNote'),
     playOutcomeExpr: document.getElementById('m10PlayOutcomeExpr'),
+    playOutcomeBreakdown: document.getElementById('m10PlayOutcomeBreakdown'),
     playOutcomeActions: document.getElementById('m10PlayOutcomeActions'),
     playShowAllBtn: document.getElementById('m10PlayShowAllBtn'),
     terminal: document.getElementById('m10Terminal'),
@@ -189,6 +226,8 @@
     historyEmpty: document.getElementById('m10HistoryEmpty'),
     historyList: document.getElementById('m10HistoryList'),
     settingsBtn: document.getElementById('m10SettingsBtn'),
+    arithOpsGroup: document.getElementById('m10ArithOpsGroup'),
+    fracRow: document.getElementById('m10FracRow'),
     concatSeg: document.getElementById('m10ConcatSeg'),
     squareSeg: document.getElementById('m10SquareSeg'),
     sqrtToggle: document.getElementById('m10SqrtToggle'),
@@ -201,7 +240,40 @@
     randDigitsSeg: document.getElementById('m10RandDigitsSeg'),
     randDiffSeg: document.getElementById('m10RandDiffSeg'),
     helpBtn: document.getElementById('m10HelpBtn'),
-    helpModal: document.getElementById('make10HelpModal')
+    helpModal: document.getElementById('make10HelpModal'),
+    catalogBtn: document.getElementById('m10CatalogBtn'),
+    catalogModal: document.getElementById('make10CatalogModal'),
+    catBody: document.getElementById('m10CatBody'),
+    catRuleBadge: document.getElementById('m10CatRuleBadge'),
+    catListView: document.getElementById('m10CatListView'),
+    catDigitsSeg: document.getElementById('m10CatDigitsSeg'),
+    catSearch: document.getElementById('m10CatSearch'),
+    catDiffBar: document.getElementById('m10CatDiffBar'),
+    catCountAll: document.getElementById('m10CatCountAll'),
+    catCountEasy: document.getElementById('m10CatCountEasy'),
+    catCountNormal: document.getElementById('m10CatCountNormal'),
+    catCountHard: document.getElementById('m10CatCountHard'),
+    catCountUnsolved: document.getElementById('m10CatCountUnsolved'),
+    catProgress: document.getElementById('m10CatProgress'),
+    catEmpty: document.getElementById('m10CatEmpty'),
+    catGrid: document.getElementById('m10CatGrid'),
+    catDetailView: document.getElementById('m10CatDetailView'),
+    catBackBtn: document.getElementById('m10CatBackBtn'),
+    catLoadBtn: document.getElementById('m10CatLoadBtn'),
+    catDetailDigits: document.getElementById('m10CatDetailDigits'),
+    catDetailBadge: document.getElementById('m10CatDetailBadge'),
+    catDetailMeta: document.getElementById('m10CatDetailMeta'),
+    catDetailMain: document.getElementById('m10CatDetailMain'),
+    catDetailExpr: document.getElementById('m10CatDetailExpr'),
+    catDetailBreakdown: document.getElementById('m10CatDetailBreakdown'),
+    catAltsWrap: document.getElementById('m10CatAltsWrap'),
+    catAltsCount: document.getElementById('m10CatAltsCount'),
+    catAltsList: document.getElementById('m10CatAltsList'),
+    catAltsMoreBtn: document.getElementById('m10CatAltsMoreBtn'),
+    catDetailFallback: document.getElementById('m10CatDetailFallback'),
+    catFallbackBadge: document.getElementById('m10CatFallbackBadge'),
+    catFallbackExpr: document.getElementById('m10CatFallbackExpr'),
+    catFallbackBreakdown: document.getElementById('m10CatFallbackBreakdown')
   };
 
   // State
@@ -245,7 +317,18 @@
     chronoStartMs: null,
     chronoElapsedMs: null,
     chronoRafId: null,
-    chronoIntervalId: null
+    chronoIntervalId: null,
+    recentRandomKeys: [],
+    catalogCache: new Map(),
+    catalogRunId: 0,
+    catalogTimer: null,
+    catalogDigitCount: 4,
+    catalogDiffFilter: 'all',
+    catalogSearch: '',
+    catalogScrollTop: 0,
+    catalogTrigger: null,
+    catalogSelectedDigits: null,
+    catalogAltsExpanded: false
   };
 
   function nowMs() {
@@ -398,7 +481,7 @@
   }
 
   function rulesCacheKey(rules) {
-    return `${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}|${rules.allowFractions !== false ? 1 : 0}`;
+    return `${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}|${rules.allowFractions === true ? 1 : 0}|${rules.allowAdd !== false ? 1 : 0}${rules.allowSub !== false ? 1 : 0}${rules.allowMul !== false ? 1 : 0}${rules.allowDiv !== false ? 1 : 0}`;
   }
 
   function formatMs(ms) {
@@ -501,14 +584,19 @@
    * ====================================================================== */
   function formatRuleSummary(rulesInput) {
     const r = Solver.normalizeRules(rulesInput);
+    const allArithOn = r.allowAdd && r.allowSub && r.allowMul && r.allowDiv;
     const parts = [];
+    if (!allArithOn) {
+      parts.push(Solver.getStageLabel('L1', r));
+    }
     if (r.concat === 'adjacent') parts.push('連結');
     else if (r.concat === 'free') parts.push('自由連結');
     if (r.allowSqrt) parts.push('√');
     if (r.squareMode === 'consume2') parts.push('x²(2消費)');
     else if (r.squareMode === 'free') parts.push('x²');
-    if (!r.allowFractions) {
-      return parts.length ? `${parts.join('·')}·整数` : '整数のみ';
+    if (r.allowDiv && r.allowFractions) {
+      if (parts.length === 0) return '四則·分数';
+      parts.push('分数');
     }
     return parts.length ? parts.join('·') : '四則';
   }
@@ -657,7 +745,11 @@
         concat: entry.rules.concat,
         allowSqrt: entry.rules.allowSqrt,
         squareMode: entry.rules.squareMode,
-        allowFractions: entry.rules.allowFractions !== false
+        allowFractions: entry.rules.allowFractions === true,
+        allowAdd: entry.rules.allowAdd !== false,
+        allowSub: entry.rules.allowSub !== false,
+        allowMul: entry.rules.allowMul !== false,
+        allowDiv: entry.rules.allowDiv !== false
       });
       saveSettings(state.settings);
       syncSettingsControls();
@@ -862,15 +954,20 @@
     // Operators enable/active state
     const allowed = state.playSelectedId !== null
       ? Play.getAllowedOpsForTile(s, state.playSelectedId)
-      : { bin: false, concat: false, sqrt: false, sq: false };
+      : { bin: false, add: false, sub: false, mul: false, div: false, concat: false, sqrt: false, sq: false };
     el.playOps.querySelectorAll('.m10-op-btn').forEach((btn) => {
       const op = btn.getAttribute('data-play-op');
       let enabled = false;
-      if (op === 'concat') enabled = allowed.concat;
+      let isRuleOff = false;
+      if (op === '+') { enabled = allowed.add; isRuleOff = !s.rules.allowAdd; }
+      else if (op === '-') { enabled = allowed.sub; isRuleOff = !s.rules.allowSub; }
+      else if (op === '*') { enabled = allowed.mul; isRuleOff = !s.rules.allowMul; }
+      else if (op === '/') { enabled = allowed.div; isRuleOff = !s.rules.allowDiv; }
+      else if (op === 'concat') enabled = allowed.concat;
       else if (op === 'sqrt') enabled = allowed.sqrt;
       else if (op === 'sq') enabled = allowed.sq;
-      else enabled = allowed.bin;
       btn.disabled = !enabled;
+      btn.classList.toggle('is-rule-off', isRuleOff);
       const isActive = op === state.playPendingOp;
       btn.classList.toggle('is-active', isActive);
       if (op !== 'sqrt' && op !== 'sq') {
@@ -887,17 +984,18 @@
       el.playFeedback.hidden = true;
     }
 
-    // Outcome panel
+    // Outcome panel (neutral card matching result card)
     el.playOutcome.classList.remove('is-solved', 'is-not-ten');
     el.playOutcomeNote.hidden = true;
+    el.playOutcomeBreakdown.hidden = true;
+    el.playOutcomeBreakdown.textContent = '';
     el.playOutcomeActions.hidden = true;
 
     if (s.outcome && s.outcome.status === 'solved') {
       el.playOutcome.hidden = false;
-      el.playOutcome.classList.add('is-solved');
       el.playOutcomeBadge.textContent = '10 完成';
       el.playOutcomeBadge.className = 't3-badge m10-stage-badge is-l1';
-      el.playOutcomeExpr.textContent = `${s.outcome.expr} = 10`;
+      renderHighlightedExpr(el.playOutcomeExpr, el.playOutcomeBreakdown, s.outcome);
 
       const notes = [];
       if (state.quizMode && state.settings.showTimer !== false && state.chronoStatus === 'cleared' && Number.isFinite(state.chronoElapsedMs)) {
@@ -906,7 +1004,7 @@
       if (state.playMatch) {
         if (state.playMatch.isRepresentative) notes.push('代表解と一致');
         else if (state.playMatch.hasShallower) notes.push('四則・より浅い別解あり');
-        if (state.playMatch.shallowTotal > 1) notes.push(`全 ${state.playMatch.shallowTotal} 通り以上`);
+        if (state.playMatch.shallowTotal > 1) notes.push(`全 ${state.playMatch.shallowTotal} パターン`);
       }
       if (notes.length > 0) {
         el.playOutcomeNote.textContent = notes.join(' · ');
@@ -915,7 +1013,6 @@
       el.playOutcomeActions.hidden = false;
     } else if (s.outcome && s.outcome.status === 'not_ten') {
       el.playOutcome.hidden = false;
-      el.playOutcome.classList.add('is-not-ten');
       el.playOutcomeBadge.textContent = `${s.outcome.valueText} ≠ 10`;
       el.playOutcomeBadge.className = 't3-badge m10-stage-badge is-ext';
       el.playOutcomeExpr.textContent = `${s.outcome.expr} = ${s.outcome.valueText}`;
@@ -1232,11 +1329,18 @@
       el.hintBadge.textContent = '';
       el.hintMoreBtn.hidden = true;
       const hasExt = Solver.hasExtensions(session.rules);
+      const r = session.rules;
+      const allOff = !r.allowAdd && !r.allowSub && !r.allowMul && !r.allowDiv;
+      const allOn = r.allowAdd && r.allowSub && r.allowMul && r.allowDiv;
       el.hintUnsolvedText.textContent = hasExt
         ? '現在のルールでは解なし'
-        : (session.rules.allowFractions ? '四則のみでは解なし' : '整数四則では解なし');
+        : (allOff
+          ? '四則がすべてOFFです'
+          : (!allOn
+            ? '選択した演算では解なし'
+            : (r.allowFractions ? '四則のみでは解なし' : '整数四則では解なし')));
       const userRules = getRules(state.settings);
-      const canExpand = !session.isTempExt && (userRules.concat === 'none' || !userRules.allowSqrt || userRules.squareMode === 'off' || !userRules.allowFractions);
+      const canExpand = !session.isTempExt && (userRules.concat === 'none' || !userRules.allowSqrt || userRules.squareMode === 'off' || !userRules.allowFractions || !userRules.allowAdd || !userRules.allowSub || !userRules.allowMul || !userRules.allowDiv);
       el.hintTryExtBtn.hidden = !canExpand;
       el.hintUnsolved.hidden = false;
       return;
@@ -1363,31 +1467,64 @@
     scrollToElement(el.hintCard, 'smooth');
   }
 
-  function updateSignalLegendTexts() {
-    const rules = getRules(state.settings);
-    const ext = Solver.hasExtensions(rules);
-    if (!ext) {
-      el.legendGreenText.textContent = '+ − ×';
-      el.legendYellowText.textContent = rules.allowFractions ? '÷ · 分数' : '÷ · 負数';
-      return;
-    }
-    el.legendGreenText.textContent = '+ − × ÷';
-    const parts = [];
-    if (rules.concat !== 'none') parts.push('連結');
-    if (rules.allowSqrt) parts.push('√');
-    if (rules.squareMode !== 'off') parts.push('x²');
-    el.legendYellowText.textContent = parts.join(' · ') || '拡張';
+  function difficultyBadgeMeta(tier) {
+    if (tier === 'easy') return { label: '易', cls: 'is-l1' };
+    if (tier === 'normal') return { label: '標準', cls: 'is-ext' };
+    if (tier === 'hard') return { label: '難', cls: 'is-none' };
+    return { label: '解なし', cls: 'is-unsolved' };
   }
 
-  function setSignalVisual(status, stage, subTier) {
-    state.signalState = status;
-    state.signalStage = stage || null;
+  function renderHighlightedExpr(exprEl, breakdownEl, sol) {
+    if (!exprEl || !sol) return;
+    exprEl.textContent = '';
+    if (breakdownEl) {
+      breakdownEl.hidden = true;
+      breakdownEl.textContent = '';
+    }
+    const plan = (sol.ast && Solver.buildHighlightPlan) ? Solver.buildHighlightPlan(sol.ast) : null;
+    if (plan) {
+      appendTokens(exprEl, plan.mainTokens);
+      exprEl.appendChild(document.createTextNode(' = 10'));
+      if (breakdownEl && plan.steps && plan.steps.length > 0) {
+        for (let s = 0; s < plan.steps.length; s += 1) {
+          const line = document.createElement('div');
+          line.className = 'm10-step-line';
+          line.appendChild(document.createTextNode('= '));
+          appendTokens(line, plan.steps[s]);
+          if (s === plan.steps.length - 1) {
+            line.appendChild(document.createTextNode(' = 10'));
+          }
+          breakdownEl.appendChild(line);
+        }
+        breakdownEl.hidden = false;
+      }
+    } else {
+      exprEl.textContent = `${sol.expr} = 10`;
+      if (breakdownEl && sol.ast && Solver.formatBreakdown) {
+        const breakdown = Solver.formatBreakdown(sol.ast);
+        if (breakdown) {
+          breakdownEl.textContent = breakdown;
+          breakdownEl.hidden = false;
+        }
+      }
+    }
+  }
 
+  function updateSignalLegendTexts() {
+    if (el.legendGreenText) el.legendGreenText.textContent = '易';
+    if (el.legendYellowText) el.legendYellowText.textContent = '標準';
+    if (el.legendRedText) el.legendRedText.textContent = '難';
+  }
+
+  function setSignalVisual(status, difficulty) {
+    void difficulty;
+    state.signalState = status;
     updateSignalLegendTexts();
 
     el.lampGreen.classList.toggle('is-on', status === 'green');
     el.lampYellow.classList.toggle('is-on', status === 'yellow');
     el.lampRed.classList.toggle('is-on', status === 'red');
+    el.lampRed.classList.toggle('is-unsolved', status === 'unsolved');
     el.signalBtn.classList.toggle('is-pending', status === 'pending');
 
     el.signalLegend.querySelectorAll('.m10-legend-row').forEach((row) => {
@@ -1396,15 +1533,10 @@
 
     let aria = '信号（未判定）';
     if (status === 'pending') aria = '判定中';
-    else if (status === 'green') aria = subTier === 'basic' ? '緑: + − × で解ける' : '緑: 四則で解ける';
-    else if (status === 'yellow') {
-      if (subTier === 'advanced') {
-        aria = getRules(state.settings).allowFractions ? '黄: ÷ や分数・負数が必要' : '黄: ÷ や負数が必要';
-      } else {
-        const stLabel = stage ? stageBadgeText(stage, getRules(state.settings)) : '拡張';
-        aria = `黄: ${stLabel}`;
-      }
-    } else if (status === 'red') aria = '赤: 解なし';
+    else if (status === 'green') aria = '緑: 易';
+    else if (status === 'yellow') aria = '黄: 標準';
+    else if (status === 'red') aria = '赤: 難';
+    else if (status === 'unsolved') aria = '解なし';
     else if (status === 'error') aria = '判定エラー';
     el.signalBtn.setAttribute('aria-label', aria);
   }
@@ -1420,8 +1552,13 @@
     updateSignalLegendTexts();
     if (!show) {
       closeSignalLegend();
-      setSignalVisual('idle', null, null);
+      setSignalVisual('idle', null);
     }
+  }
+
+  function signalCacheKeyFor(digits, rules) {
+    const keyDigits = rules.concat === 'adjacent' ? digits : Solver.comboKey(digits);
+    return `${keyDigits}::${rulesCacheKey(rules)}`;
   }
 
   function scheduleSignalCheck() {
@@ -1432,20 +1569,20 @@
     updateSignalVisibility();
     if (!state.settings.showSignal) return;
     if (!state.normalized.ok) {
-      setSignalVisual('idle', null, null);
+      setSignalVisual('idle', null);
       return;
     }
 
     const digits = state.normalized.digits;
     const rules = getRules(state.settings);
-    const cacheKey = `${digits}::${rulesCacheKey(rules)}`;
+    const cacheKey = signalCacheKeyFor(digits, rules);
     if (state.signalCache.has(cacheKey)) {
       const cached = state.signalCache.get(cacheKey);
-      setSignalVisual(cached.signal, cached.shallowestStage, cached.subTier);
+      setSignalVisual(cached.signal, cached.difficulty);
       return;
     }
 
-    setSignalVisual('pending', null, null);
+    setSignalVisual('pending', null);
     const expectedRun = state.activeRunId;
     state.signalTimer = global.setTimeout(() => {
       state.signalTimer = null;
@@ -1455,10 +1592,10 @@
         const check = Solver.checkSolvability(digits, rules);
         if (state.activeRunId !== expectedRun) return;
         state.signalCache.set(cacheKey, check);
-        setSignalVisual(check.signal, check.shallowestStage, check.subTier);
+        setSignalVisual(check.signal, check.difficulty);
       } catch (_) {
         if (state.activeRunId !== expectedRun) return;
-        setSignalVisual('error', null, null);
+        setSignalVisual('error', null);
       }
     }, 60);
   }
@@ -1520,10 +1657,21 @@
 
   function syncSettingsControls() {
     const s = state.settings;
+    if (el.arithOpsGroup) {
+      el.arithOpsGroup.querySelectorAll('[data-arith-op]').forEach((btn) => {
+        const key = btn.getAttribute('data-arith-op');
+        const active = s[key] !== false;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    }
     setRadioUI(el.concatSeg, 'data-concat', s.concat);
     setRadioUI(el.squareSeg, 'data-sq', s.squareMode);
     el.sqrtToggle.checked = s.allowSqrt;
-    el.fracToggle.checked = s.allowFractions !== false;
+    el.fracToggle.checked = s.allowFractions === true;
+    const divOff = s.allowDiv === false;
+    el.fracToggle.disabled = divOff;
+    if (el.fracRow) el.fracRow.classList.toggle('is-disabled', divOff);
     el.signalToggle.checked = s.showSignal;
     el.hintToggle.checked = s.showHint !== false;
     el.historyToggle.checked = s.saveHistory !== false;
@@ -1752,32 +1900,7 @@
       }
 
       el.exprMain.classList.remove('is-unsolved');
-      el.exprMain.textContent = '';
-      const plan = Solver.buildHighlightPlan ? Solver.buildHighlightPlan(rep.ast) : null;
-      if (plan) {
-        appendTokens(el.exprMain, plan.mainTokens);
-        el.exprMain.appendChild(document.createTextNode(' = 10'));
-        if (plan.steps && plan.steps.length > 0) {
-          for (let s = 0; s < plan.steps.length; s += 1) {
-            const line = document.createElement('div');
-            line.className = 'm10-step-line';
-            line.appendChild(document.createTextNode('= '));
-            appendTokens(line, plan.steps[s]);
-            if (s === plan.steps.length - 1) {
-              line.appendChild(document.createTextNode(' = 10'));
-            }
-            el.exprBreakdown.appendChild(line);
-          }
-          el.exprBreakdown.hidden = false;
-        }
-      } else {
-        el.exprMain.textContent = `${rep.expr} = 10`;
-        const breakdown = Solver.formatBreakdown ? Solver.formatBreakdown(rep.ast) : null;
-        if (breakdown) {
-          el.exprBreakdown.textContent = breakdown;
-          el.exprBreakdown.hidden = false;
-        }
-      }
+      renderHighlightedExpr(el.exprMain, el.exprBreakdown, rep);
 
       el.allWrap.hidden = false;
       el.allToggleBtn.hidden = false;
@@ -1790,7 +1913,7 @@
       el.exprMain.classList.add('is-unsolved');
       el.exprMain.textContent = '解なし';
       const userRules = getRules(state.settings);
-      const canExpand = !isTempExt && (userRules.concat === 'none' || !userRules.allowSqrt || userRules.squareMode === 'off' || !userRules.allowFractions);
+      const canExpand = !isTempExt && (userRules.concat === 'none' || !userRules.allowSqrt || userRules.squareMode === 'off' || !userRules.allowFractions || !userRules.allowAdd || !userRules.allowSub || !userRules.allowMul || !userRules.allowDiv);
       el.tryExtBtn.hidden = !canExpand;
       el.unsolvedActions.hidden = false;
     }
@@ -1799,15 +1922,11 @@
 
     if (state.settings.showSignal && !isTempExt) {
       if (result.solved) {
-        const ext = Solver.hasExtensions(rules);
-        if (!ext) {
-          const isBasic = result.representative && result.representative.arithTier <= 1;
-          setSignalVisual(isBasic ? 'green' : 'yellow', 'L1', isBasic ? 'basic' : 'advanced');
-        } else {
-          setSignalVisual(result.shallowestStage === 'L1' ? 'green' : 'yellow', result.shallowestStage, null);
-        }
+        const diff = Solver.evaluateDifficulty(result);
+        const sig = diff.tier === 'hard' ? 'red' : (diff.tier === 'normal' ? 'yellow' : 'green');
+        setSignalVisual(sig, diff.tier);
       } else {
-        setSignalVisual('red', null, null);
+        setSignalVisual('unsolved', 'unsolved');
       }
     }
   }
@@ -2012,13 +2131,17 @@
     state.currentResult = result;
     state.lastSolveTrace = { key: cacheKey, events: collectedEvents, result };
     if (state.settings.showSignal && !isTempExt) {
-      const ext = Solver.hasExtensions(rules);
-      const isBasic = !ext && result.representative && result.representative.arithTier <= 1;
-      state.signalCache.set(cacheKey, {
+      const diff = Solver.evaluateDifficulty(result);
+      const sig = result.solved
+        ? (diff.tier === 'hard' ? 'red' : (diff.tier === 'normal' ? 'yellow' : 'green'))
+        : 'unsolved';
+      state.signalCache.set(signalCacheKeyFor(digits, rules), {
         solvable: result.solved,
         shallowestStage: result.shallowestStage,
-        subTier: ext ? null : (result.solved ? (isBasic ? 'basic' : 'advanced') : null),
-        signal: result.solved ? ((!ext && !isBasic) || (ext && result.shallowestStage !== 'L1') ? 'yellow' : 'green') : 'red',
+        difficulty: diff.tier,
+        difficultyScore: diff.score,
+        conceptCount: diff.conceptCount,
+        signal: sig,
         elapsedMs: result.elapsedMs
       });
     }
@@ -2176,9 +2299,12 @@
       digitCount: state.settings.randomDigits,
       difficulty: state.settings.randomDifficulty,
       rules,
-      previousDigits: prev
+      previousDigits: prev,
+      excludeComboKeys: state.recentRandomKeys
     });
 
+    const ck = Solver.comboKey(prob.digits);
+    state.recentRandomKeys = [ck].concat(state.recentRandomKeys.filter((k) => k !== ck)).slice(0, 40);
     state.quizMode = true;
     state.lastRandomDigits = prob.digits;
     el.input.value = prob.digits;
@@ -2262,6 +2388,289 @@
       state.helpTrigger.focus({ preventScroll: true });
     }
     state.helpTrigger = null;
+  }
+
+  /* ======================================================================
+   * Full Pattern Catalog Modal
+   * ====================================================================== */
+  function cancelCatalogJob() {
+    state.catalogRunId += 1;
+    if (state.catalogTimer != null) {
+      global.clearTimeout(state.catalogTimer);
+      state.catalogTimer = null;
+    }
+  }
+
+  function matchesMultisetQuery(comboDigits, queryDigits) {
+    if (!queryDigits) return true;
+    const counts = new Array(10).fill(0);
+    for (let i = 0; i < comboDigits.length; i += 1) {
+      const code = comboDigits.charCodeAt(i) - 48;
+      if (code >= 0 && code <= 9) counts[code] += 1;
+    }
+    for (let i = 0; i < queryDigits.length; i += 1) {
+      const code = queryDigits.charCodeAt(i) - 48;
+      if (code < 0 || code > 9 || counts[code] === 0) return false;
+      counts[code] -= 1;
+    }
+    return true;
+  }
+
+  function requiredRuleLabel(rep) {
+    if (!rep) return '拡張';
+    const tags = [];
+    if (rep.usesFreeConcat) tags.push('自由連結');
+    else if (rep.usesAdjConcat) tags.push('連結');
+    if (rep.usesSqrt) tags.push('√');
+    if (rep.usesSquare) tags.push('x²(2消費)');
+    if (rep.fractionCount > 0) tags.push('途中分数');
+    return tags.length ? `${tags.join('·')} で解ける` : '別ルールで解ける';
+  }
+
+  function renderCatalogList(items) {
+    const counts = { all: items.length, easy: 0, normal: 0, hard: 0, unsolved: 0 };
+    for (let i = 0; i < items.length; i += 1) {
+      const t = items[i].difficulty;
+      if (t === 'easy' || t === 'normal' || t === 'hard' || t === 'unsolved') {
+        counts[t] += 1;
+      }
+    }
+    el.catCountAll.textContent = String(counts.all);
+    el.catCountEasy.textContent = String(counts.easy);
+    el.catCountNormal.textContent = String(counts.normal);
+    el.catCountHard.textContent = String(counts.hard);
+    el.catCountUnsolved.textContent = String(counts.unsolved);
+
+    const q = state.catalogSearch.replace(/[^0-9]/g, '');
+    const filtered = items.filter((item) => {
+      if (state.catalogDiffFilter !== 'all' && item.difficulty !== state.catalogDiffFilter) return false;
+      if (!matchesMultisetQuery(item.digits, q)) return false;
+      return true;
+    });
+
+    el.catGrid.textContent = '';
+    el.catEmpty.hidden = filtered.length > 0;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < filtered.length; i += 1) {
+      const item = filtered[i];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `m10-cat-tile is-${item.difficulty}`;
+      btn.setAttribute('data-cat-tile', item.digits);
+      btn.setAttribute('role', 'listitem');
+      const diffLbl = difficultyBadgeMeta(item.difficulty).label;
+      btn.setAttribute('aria-label', `${item.digits} ${diffLbl}`);
+
+      const dot = document.createElement('span');
+      dot.className = `m10-cat-dot is-${item.difficulty}`;
+      dot.setAttribute('aria-hidden', 'true');
+      const txt = document.createElement('span');
+      txt.textContent = item.digits;
+      btn.appendChild(dot);
+      btn.appendChild(txt);
+      frag.appendChild(btn);
+    }
+    el.catGrid.appendChild(frag);
+  }
+
+  function ensureCatalogLoaded() {
+    cancelCatalogJob();
+    const dc = state.catalogDigitCount;
+    const rules = getRules(state.settings);
+    const cacheKey = `${dc}::${rulesCacheKey(rules)}`;
+    el.catRuleBadge.textContent = formatRuleSummary(rules);
+
+    if (state.catalogCache.has(cacheKey)) {
+      el.catProgress.hidden = true;
+      renderCatalogList(state.catalogCache.get(cacheKey));
+      return;
+    }
+
+    const myRunId = state.catalogRunId;
+    const combos = Solver.generateCombinations(dc);
+    const results = new Array(combos.length);
+    let idx = 0;
+
+    el.catGrid.textContent = '';
+    el.catEmpty.hidden = true;
+    el.catCountAll.textContent = '…';
+    el.catCountEasy.textContent = '…';
+    el.catCountNormal.textContent = '…';
+    el.catCountHard.textContent = '…';
+    el.catCountUnsolved.textContent = '…';
+    el.catProgress.hidden = false;
+    el.catProgress.textContent = `計算中... 0 / ${combos.length}`;
+
+    const step = () => {
+      if (state.catalogRunId !== myRunId) return;
+      try {
+        const start = nowMs();
+        while (idx < combos.length && (nowMs() - start) < 12) {
+          results[idx] = Solver.classifyCatalogItem(combos[idx], rules);
+          idx += 1;
+        }
+        if (idx < combos.length) {
+          el.catProgress.textContent = `計算中... ${idx} / ${combos.length}`;
+          state.catalogTimer = global.setTimeout(step, 0);
+          return;
+        }
+        state.catalogTimer = null;
+        state.catalogCache.set(cacheKey, results);
+        el.catProgress.hidden = true;
+        renderCatalogList(results);
+      } catch (err) {
+        state.catalogTimer = null;
+        el.catProgress.hidden = false;
+        el.catProgress.textContent = '一覧の集計に失敗しました';
+        console.error(err);
+      }
+    };
+    state.catalogTimer = global.setTimeout(step, 0);
+  }
+
+  function showCatalogListView(restoreScroll) {
+    el.catDetailView.hidden = true;
+    el.catListView.hidden = false;
+    if (restoreScroll) {
+      if (el.catBody) el.catBody.scrollTop = state.catalogScrollTop || 0;
+      if (state.catalogSelectedDigits && el.catGrid) {
+        const tile = el.catGrid.querySelector(`[data-cat-tile="${state.catalogSelectedDigits}"]`);
+        if (tile && typeof tile.focus === 'function') tile.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function renderCatalogAlts(alts) {
+    const MAX_INITIAL = 8;
+    const shownCount = state.catalogAltsExpanded ? alts.length : Math.min(MAX_INITIAL, alts.length);
+    el.catAltsList.textContent = '';
+    for (let i = 0; i < shownCount; i += 1) {
+      const li = document.createElement('li');
+      li.className = 'm10-sol-item';
+      li.textContent = `${alts[i].expr} = 10`;
+      el.catAltsList.appendChild(li);
+    }
+    el.catAltsCount.textContent = `${alts.length}`;
+    if (!state.catalogAltsExpanded && alts.length > MAX_INITIAL) {
+      el.catAltsMoreBtn.hidden = false;
+      el.catAltsMoreBtn.textContent = `+${alts.length - MAX_INITIAL} 件表示`;
+    } else {
+      el.catAltsMoreBtn.hidden = true;
+    }
+  }
+
+  function openCatalogDetail(digits) {
+    if (!digits) return;
+    state.catalogScrollTop = el.catBody ? el.catBody.scrollTop : 0;
+    state.catalogSelectedDigits = digits;
+    state.catalogAltsExpanded = false;
+
+    const rules = getRules(state.settings);
+    const full = Solver.solveSync(digits, rules, { mode: 'all' });
+    const diff = Solver.evaluateDifficulty(full);
+    const meta = difficultyBadgeMeta(diff.tier);
+
+    el.catDetailDigits.textContent = digits;
+    el.catDetailBadge.textContent = meta.label;
+    el.catDetailBadge.className = `t3-badge m10-stage-badge ${meta.cls}`;
+    el.catAltsWrap.hidden = true;
+    el.catDetailFallback.hidden = true;
+    el.catFallbackBreakdown.hidden = true;
+
+    if (full.solved && full.representative) {
+      el.catDetailMain.hidden = false;
+      el.catDetailMeta.textContent = `主な解法 ${full.totalSolutions} パターン（${formatRuleSummary(rules)}）`;
+      renderHighlightedExpr(el.catDetailExpr, el.catDetailBreakdown, full.representative);
+
+      const alts = full.allSolutions.slice(1);
+      if (alts.length > 0) {
+        el.catAltsWrap.hidden = false;
+        renderCatalogAlts(alts);
+        el.catAltsMoreBtn.onclick = () => {
+          state.catalogAltsExpanded = true;
+          renderCatalogAlts(alts);
+        };
+      }
+    } else {
+      el.catDetailMain.hidden = true;
+      el.catDetailMeta.textContent = `現在のルール（${formatRuleSummary(rules)}）では解なし`;
+
+      // Fallback 1: all arithmetic + intermediate fractions ON
+      const fracRules = {
+        concat: 'none',
+        allowSqrt: false,
+        squareMode: 'off',
+        allowFractions: true,
+        allowAdd: true,
+        allowSub: true,
+        allowMul: true,
+        allowDiv: true
+      };
+      const fracRes = Solver.solveSync(digits, fracRules, { mode: 'representative' });
+      el.catDetailFallback.hidden = false;
+      if (fracRes.solved && fracRes.representative) {
+        el.catFallbackBadge.textContent = '途中分数あり（四則）';
+        el.catFallbackBadge.className = 't3-badge m10-stage-badge is-ext';
+        el.catFallbackExpr.classList.remove('is-unsolved');
+        renderHighlightedExpr(el.catFallbackExpr, el.catFallbackBreakdown, fracRes.representative);
+      } else {
+        // Fallback 2: full extensions (free concat, sqrt, consume2 square, fractions, all 4 ops)
+        const extRules = {
+          concat: 'free',
+          allowSqrt: true,
+          squareMode: 'consume2',
+          allowFractions: true,
+          allowAdd: true,
+          allowSub: true,
+          allowMul: true,
+          allowDiv: true
+        };
+        const extRes = Solver.solveSync(digits, extRules, { mode: 'representative' });
+        if (extRes.solved && extRes.representative) {
+          el.catFallbackBadge.textContent = requiredRuleLabel(extRes.representative);
+          el.catFallbackBadge.className = 't3-badge m10-stage-badge is-ext';
+          el.catFallbackExpr.classList.remove('is-unsolved');
+          renderHighlightedExpr(el.catFallbackExpr, el.catFallbackBreakdown, extRes.representative);
+        } else {
+          el.catFallbackBadge.textContent = '拡張でも解なし';
+          el.catFallbackBadge.className = 't3-badge m10-stage-badge is-unsolved';
+          el.catFallbackExpr.classList.add('is-unsolved');
+          el.catFallbackExpr.textContent = '分数・連結・√・x² を使っても解なし';
+        }
+      }
+    }
+
+    el.catListView.hidden = true;
+    el.catDetailView.hidden = false;
+    if (el.catBody) el.catBody.scrollTop = 0;
+    if (el.catBackBtn) el.catBackBtn.focus({ preventScroll: true });
+  }
+
+  function openCatalogModal(trigger) {
+    closeSignalLegend();
+    state.catalogTrigger = trigger || document.activeElement;
+    showCatalogListView(false);
+    el.catalogModal.classList.add('open');
+    document.querySelectorAll('.t3-shell').forEach((node) => node.setAttribute('inert', ''));
+    setRadioUI(el.catDigitsSeg, 'data-cat-digits', state.catalogDigitCount);
+    el.catDiffBar.querySelectorAll('[data-cat-diff]').forEach((btn) => {
+      const active = btn.getAttribute('data-cat-diff') === state.catalogDiffFilter;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', String(active));
+    });
+    ensureCatalogLoaded();
+    if (el.catSearch) el.catSearch.focus({ preventScroll: true });
+  }
+
+  function closeCatalogModal() {
+    if (!el.catalogModal.classList.contains('open')) return;
+    cancelCatalogJob();
+    el.catalogModal.classList.remove('open');
+    document.querySelectorAll('.t3-shell').forEach((node) => node.removeAttribute('inert'));
+    if (state.catalogTrigger && typeof state.catalogTrigger.focus === 'function') {
+      state.catalogTrigger.focus({ preventScroll: true });
+    }
+    state.catalogTrigger = null;
   }
 
   function bindRadioGroup(container, attrName, onSelect) {
@@ -2443,6 +2852,14 @@
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        if (el.catalogModal && el.catalogModal.classList.contains('open')) {
+          if (!el.catDetailView.hidden) {
+            showCatalogListView(true);
+          } else {
+            closeCatalogModal();
+          }
+          return;
+        }
         if (el.helpModal.classList.contains('open')) {
           closeHelpModal();
           return;
@@ -2475,6 +2892,15 @@
     bindRadioGroup(el.randDiffSeg, 'data-diff', (val) => {
       applySettingsChange({ randomDifficulty: val }, { preserveResult: true });
     });
+    if (el.arithOpsGroup) {
+      el.arithOpsGroup.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-arith-op]');
+        if (!btn) return;
+        const key = btn.getAttribute('data-arith-op');
+        if (!['allowAdd', 'allowSub', 'allowMul', 'allowDiv'].includes(key)) return;
+        applySettingsChange({ [key]: state.settings[key] === false });
+      });
+    }
     el.sqrtToggle.addEventListener('change', () => {
       applySettingsChange({ allowSqrt: el.sqrtToggle.checked });
     });
@@ -2510,9 +2936,67 @@
         closeHelpModal();
       }
     });
+    if (el.catalogBtn && el.catalogModal) {
+      el.catalogBtn.addEventListener('click', () => openCatalogModal(el.catalogBtn));
+      el.catalogModal.addEventListener('click', (e) => {
+        if (e.target === el.catalogModal || e.target.closest('[data-m10-close-catalog]')) {
+          closeCatalogModal();
+        }
+      });
+      bindRadioGroup(el.catDigitsSeg, 'data-cat-digits', (val) => {
+        state.catalogDigitCount = Number(val);
+        setRadioUI(el.catDigitsSeg, 'data-cat-digits', state.catalogDigitCount);
+        state.catalogScrollTop = 0;
+        ensureCatalogLoaded();
+      });
+      el.catDiffBar.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-cat-diff]');
+        if (!btn) return;
+        state.catalogDiffFilter = btn.getAttribute('data-cat-diff') || 'all';
+        el.catDiffBar.querySelectorAll('[data-cat-diff]').forEach((b) => {
+          const active = b.getAttribute('data-cat-diff') === state.catalogDiffFilter;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-checked', String(active));
+        });
+        const cacheKey = `${state.catalogDigitCount}::${rulesCacheKey(getRules(state.settings))}`;
+        if (state.catalogCache.has(cacheKey)) renderCatalogList(state.catalogCache.get(cacheKey));
+      });
+      el.catSearch.addEventListener('input', () => {
+        state.catalogSearch = el.catSearch.value;
+        const cacheKey = `${state.catalogDigitCount}::${rulesCacheKey(getRules(state.settings))}`;
+        if (state.catalogCache.has(cacheKey)) renderCatalogList(state.catalogCache.get(cacheKey));
+      });
+      el.catGrid.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-cat-tile]');
+        if (!btn) return;
+        openCatalogDetail(btn.getAttribute('data-cat-tile'));
+      });
+      el.catBackBtn.addEventListener('click', () => {
+        showCatalogListView(true);
+      });
+      el.catLoadBtn.addEventListener('click', () => {
+        const targetDigits = state.catalogSelectedDigits;
+        if (!targetDigits) return;
+        closeCatalogModal();
+        state.quizMode = false;
+        resetChrono();
+        cancelActiveRuns();
+        resetResultView();
+        resetHintView();
+        resetPlayView();
+        el.input.value = targetDigits;
+        updateInputUI(targetDigits);
+        scheduleSignalCheck();
+        scrollToPlateTop(true);
+      });
+    }
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Tab' || !el.helpModal.classList.contains('open')) return;
-      const focusable = Array.from(el.helpModal.querySelectorAll('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'))
+      if (e.key !== 'Tab') return;
+      const modal = (el.catalogModal && el.catalogModal.classList.contains('open'))
+        ? el.catalogModal
+        : (el.helpModal.classList.contains('open') ? el.helpModal : null);
+      if (!modal) return;
+      const focusable = Array.from(modal.querySelectorAll('button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'))
         .filter((node) => node.getClientRects().length > 0);
       if (!focusable.length) return;
       const first = focusable[0];
@@ -2537,11 +3021,18 @@
 
     global.addEventListener('pagehide', () => {
       stopChronoLoop();
+      cancelCatalogJob();
       cancelActiveRuns();
+      document.querySelectorAll('.t3-shell').forEach((node) => node.removeAttribute('inert'));
     });
   }
 
   function init() {
+    state.recentRandomKeys = state.history
+      .filter((item) => item && item.source === 'random' && item.digits)
+      .map((item) => Solver.comboKey(item.digits))
+      .filter((k, idx, arr) => arr.indexOf(k) === idx)
+      .slice(0, 40);
     syncSettingsControls();
     updateSignalVisibility();
     updateHintVisibility();
