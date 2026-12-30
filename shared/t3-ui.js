@@ -1,6 +1,6 @@
 // CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private.
 /**
- * Web Tools Unified T3 UI Runtime v3.4.2
+ * Web Tools Unified T3 UI Runtime v3.5.0
  * - Theme management (Light / Dark / System) persisted under `konlab-theme`
  * - Resizable left sidebar (`t3-sidebar-width`) & docked right drawer (`t3-right-drawer-width`)
  * - Compact floating tool settings popover (`data-t3-popover-toggle`) with dynamic right-drawer inset
@@ -13,7 +13,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '3.4.2';
+  const SUITE_VERSION = '3.5.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -1748,7 +1748,21 @@
         keywords: 'tiff png jpeg 画像 アノテーション 粒子 カウント マーキング csv 研究 解析',
         badgeVariant: 'accent'
       }
-    ]
+    ],
+    miniApps: {
+      label: 'Mini Apps',
+      href: 'miniapps/index.html',
+      items: [
+        {
+          id: 'make10',
+          name: 'Make 10',
+          shortName: 'Make 10',
+          href: 'miniapps/make10/index.html',
+          icon: 'shared/icons/favicon-make10.svg',
+          description: '2〜4桁の数字から四則演算などで10を作る数式パズル'
+        }
+      ]
+    }
   };
 
   // Pages that are not registry apps but belong to one (sidebar highlights the related app).
@@ -1866,6 +1880,20 @@
       );
     }).join('');
 
+    const miniApps = (registry.miniApps && registry.miniApps.href) ? registry.miniApps : null;
+    const isMiniAppsLanding = activeApp === 'miniapps';
+    const isMiniAppsChild = !!(miniApps && Array.isArray(miniApps.items) && miniApps.items.some((it) => it.id === activeApp));
+    const miniAppsHtml = miniApps
+      ? '<div class="t3-nav-miniapps-wrap">' +
+          '<nav class="t3-nav-list" aria-label="' + escapeHtml(miniApps.label || 'Mini Apps') + '">' +
+            '<a href="' + escapeHtml(joinBase(basePath, miniApps.href)) + '" class="t3-nav-item t3-nav-miniapps-link' + ((isMiniAppsLanding || isMiniAppsChild) ? ' active' : '') + '"' + (isMiniAppsLanding ? ' aria-current="page"' : (isMiniAppsChild ? ' aria-current="true"' : '')) + '>' +
+              NAV_ICON_SVGS.box +
+              '<span class="t3-nav-label">' + escapeHtml(miniApps.label || 'Mini Apps') + '</span>' +
+            '</a>' +
+          '</nav>' +
+        '</div>'
+      : '';
+
     sidebarEl.innerHTML =
       '<div class="t3-sidebar-header">' +
         '<a href="' + escapeHtml(portalHref) + '" class="t3-brand" title="Web Tools ポータル">' +
@@ -1881,6 +1909,7 @@
         homeGroupHtml +
         groupsHtml +
       (activeApp === 'guide' && guideHrefTarget ? '<a class="t3-nav-item t3-guide-nav-link active" data-t3-generated-guide-nav href="' + escapeHtml(guideHrefTarget) + '" aria-current="page"><span class="t3-nav-label">PDF 使い方ガイド</span></a>' : '') +
+        miniAppsHtml +
       '</div>' +
       '<div class="t3-sidebar-icon-footer">' +
         '<div class="t3-sidebar-icon-group">' +
@@ -1953,6 +1982,11 @@
       );
     }).join('');
 
+    const miniApps = (registry.miniApps && registry.miniApps.href) ? registry.miniApps : null;
+    const footerMiniAppsHtml = miniApps
+      ? '<a class="portal-miniapps-link" href="' + escapeHtml(joinBase(basePath, miniApps.href)) + '">' + escapeHtml(miniApps.label || 'Mini Apps') + '</a>'
+      : '';
+
     portalEl.innerHTML =
       '<div class="portal-hero">' +
         '<div>' +
@@ -1969,7 +2003,10 @@
       '</div>' +
       '<footer class="portal-footer">' +
         '<span class="t3-copyright">' + escapeHtml(suite.copyright || COPYRIGHT) + '</span>' +
-        '<span class="t3-copyright">Suite v' + escapeHtml(suite.version || SUITE_VERSION) + '</span>' +
+        '<div class="portal-footer-right">' +
+          footerMiniAppsHtml +
+          '<span class="t3-copyright">Suite v' + escapeHtml(suite.version || SUITE_VERSION) + '</span>' +
+        '</div>' +
       '</footer>';
 
     // Wire portal search, category tabs & keyboard shortcuts
