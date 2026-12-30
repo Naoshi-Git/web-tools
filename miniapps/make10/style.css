@@ -285,7 +285,7 @@
   .m10-signal-btn {
     width: 34px;
     min-height: 60px;
-    padding: 6px 0;
+    padding: 0;
     border: none;
     border-radius: var(--t3-radius-pill);
     background: transparent;
@@ -293,7 +293,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 7px;
+    gap: 6px;
     cursor: pointer;
     position: relative;
     transition: background-color var(--t3-duration-fast) var(--t3-ease);
@@ -320,26 +320,14 @@
   }
 
   .m10-lamp {
-    width: 9px;
-    height: 9px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
     display: inline-block;
     flex-shrink: 0;
     background: var(--t3-border-strong);
     opacity: 0.34;
     transition: opacity var(--t3-duration-fast) var(--t3-ease), background-color var(--t3-duration-fast) var(--t3-ease), box-shadow var(--t3-duration-fast) var(--t3-ease);
-  }
-
-  .m10-lamp-green {
-    border-radius: 50%;
-  }
-
-  .m10-lamp-yellow {
-    border-radius: 1.5px;
-    transform: rotate(45deg) scale(0.84);
-  }
-
-  .m10-lamp-red {
-    border-radius: 1.5px;
   }
 
   .m10-lamp-green.is-on {
@@ -374,8 +362,8 @@
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 10px;
-    height: 1.8px;
+    width: 8px;
+    height: 1.6px;
     border-radius: 1px;
     background: var(--t3-danger);
   }
@@ -1566,33 +1554,65 @@
   }
 
   .m10-stage-badge {
-    font-size: 11.5px;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--t3-text);
+    font-family: var(--t3-font-sans);
+    font-size: 12px;
     font-weight: 600;
-    font-family: var(--t3-font-mono);
+    line-height: 1;
+    gap: 6px;
+  }
+
+  .m10-stage-badge::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--t3-text-muted);
   }
 
   .m10-stage-badge.is-l1 {
-    background: var(--t3-success-soft);
-    color: var(--t3-success-text);
+    background: transparent;
     border-color: transparent;
+    color: var(--t3-text);
+  }
+
+  .m10-stage-badge.is-l1::before {
+    background: var(--t3-success);
   }
 
   .m10-stage-badge.is-ext {
-    background: var(--t3-warn-soft);
-    color: var(--t3-warn-text);
+    background: transparent;
     border-color: transparent;
+    color: var(--t3-text);
+  }
+
+  .m10-stage-badge.is-ext::before {
+    background: var(--t3-warn);
   }
 
   .m10-stage-badge.is-none {
-    background: var(--t3-danger-soft);
-    color: var(--t3-danger-text);
+    background: transparent;
     border-color: transparent;
+    color: var(--t3-text);
+  }
+
+  .m10-stage-badge.is-none::before {
+    background: var(--t3-danger);
   }
 
   .m10-stage-badge.is-unsolved {
-    background: var(--t3-surface-muted);
-    color: var(--t3-text-muted);
+    background: transparent;
     border-color: transparent;
+    color: var(--t3-text-muted);
+  }
+
+  .m10-stage-badge.is-unsolved::before {
+    background: var(--t3-text-muted);
   }
 
   .m10-result-note {
@@ -1881,8 +1901,14 @@
   }
 
   .m10-settings-popover .t3-seg-btn {
-    padding: 3px 4px;
+    padding: 0 4px;
     font-size: 11.5px;
+    line-height: 1;
+  }
+
+  .m10-cat-digits-seg .t3-seg-btn {
+    padding: 0 8px;
+    line-height: 1;
   }
 
   .m10-toggle-grid {
@@ -1985,8 +2011,15 @@
   }
 
   .m10-cat-rule-badge {
-    font-size: 10.5px;
-    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 7px;
+    border-radius: 5px;
+    font-family: var(--t3-font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
   }
 
   .m10-cat-body {
@@ -2053,8 +2086,10 @@
     border: 1px solid var(--t3-border);
     background: var(--t3-surface);
     color: var(--t3-text-secondary);
+    font-family: var(--t3-font-sans);
     font-size: 11.5px;
     font-weight: 500;
+    line-height: 1;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -2079,13 +2114,14 @@
   .m10-cat-chip-count {
     font-family: var(--t3-font-mono);
     font-size: 10.5px;
+    line-height: 1;
     color: var(--t3-text-muted);
     font-variant-numeric: tabular-nums;
   }
 
   .m10-cat-dot {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     flex-shrink: 0;
   }
@@ -2095,22 +2131,17 @@
   }
 
   .m10-cat-dot.is-normal {
-    width: 6.5px;
-    height: 6.5px;
-    border-radius: 1px;
-    transform: rotate(45deg);
     background: var(--t3-warn);
   }
 
   .m10-cat-dot.is-hard {
-    border-radius: 1.5px;
     background: var(--t3-danger);
   }
 
   .m10-cat-dot.is-unsolved {
     position: relative;
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     border-radius: 0;
     background: transparent;
   }
@@ -2121,7 +2152,7 @@
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 8px;
+    width: 7px;
     height: 1.5px;
     background: var(--t3-text-muted);
   }
