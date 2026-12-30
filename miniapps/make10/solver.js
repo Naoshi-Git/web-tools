@@ -1,12 +1,18 @@
-/* Make 10 Exact Rational Solver v3.5.6
+/* Make 10 Exact Rational Solver v3.5.7
  * Classic JS IIFE — works in browser (window.Make10Solver) and Node (module.exports).
  */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.6';
+  const APP_VERSION = '3.5.7';
+
+  const DEFAULT_TARGET = 10;
+  const MIN_TARGET = 1;
+  const MAX_TARGET = 999;
+  const TARGET_PRESETS = Object.freeze([10, 12, 24]);
 
   const DEFAULT_RULES = Object.freeze({
+    target: DEFAULT_TARGET,
     concat: 'none', // 'none' | 'adjacent' | 'free'
     allowSqrt: false,
     squareMode: 'off', // 'off' | 'consume2' | 'free'
@@ -16,6 +22,46 @@
     allowMul: true,
     allowDiv: true
   });
+
+  const SAFE_PAIR_LIMIT = 1e7; // (1e7)^2 = 1e14 < Number.MAX_SAFE_INTEGER
+  const SAFE_INT_LIMIT = 1e14;
+  const FAST_OVERFLOW = Object.freeze({ overflow: true });
+
+  function gcdInt(a, b) {
+    let x = a < 0 ? -a : a;
+    let y = b < 0 ? -b : b;
+    while (y !== 0) {
+      const t = x % y;
+      x = y;
+      y = t;
+    }
+    return x;
+  }
+
+  function normalizeTarget(raw) {
+    if (raw === null || raw === undefined || raw === '') return DEFAULT_TARGET;
+    let s = String(raw);
+    s = s.replace(/[\uff10-\uff19]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
+    s = s.trim();
+    if (!/^[0-9]+$/.test(s)) return DEFAULT_TARGET;
+    const v = Number(s);
+    if (!Number.isInteger(v) || v < MIN_TARGET || v > MAX_TARGET) return DEFAULT_TARGET;
+    return v;
+  }
+
+  function makeTargetInfo(target) {
+    const num = normalizeTarget(target);
+    const big = BigInt(num);
+    const sqBig = big * big;
+    const sqrtInt = isqrtExact(big);
+    return { num, str: String(num), big, sqBig, sqrtIntBig: sqrtInt };
+  }
+
+  function rulesKey(rulesInput) {
+    const r = normalizeRules(rulesInput);
+    const base = `${r.concat}|${r.allowSqrt ? 1 : 0}|${r.squareMode}|${r.allowFractions ? 1 : 0}|${r.allowAdd ? 1 : 0}${r.allowSub ? 1 : 0}${r.allowMul ? 1 : 0}${r.allowDiv ? 1 : 0}`;
+    return r.target === DEFAULT_TARGET ? base : `${base}|t${r.target}`;
+  }
 
   const STAGE_META = Object.freeze({
     L1: Object.freeze({ id: 'L1', order: 1, defaultLabel: '+−×÷' }),
@@ -76,6 +122,7 @@
       num = -num;
       den = -den;
     }
+    if (den === 1n) return { n: num, d: 1n };
     const g = gcdBig(num, den);
     if (g > 1n) {
       num /= g;
@@ -90,20 +137,33 @@
     },
     make: makeRat,
     add(a, b) {
+      if (a.d === 1n && b.d === 1n) return { n: a.n + b.n, d: 1n };
       return makeRat(a.n * b.d + b.n * a.d, a.d * b.d);
     },
     sub(a, b) {
+      if (a.d === 1n && b.d === 1n) return { n: a.n - b.n, d: 1n };
       return makeRat(a.n * b.d - b.n * a.d, a.d * b.d);
     },
     mul(a, b) {
+      if (a.d === 1n && b.d === 1n) return { n: a.n * b.n, d: 1n };
       return makeRat(a.n * b.n, a.d * b.d);
     },
     div(a, b) {
       if (b.n === 0n) return null;
       return makeRat(a.n * b.d, a.d * b.n);
     },
+    divExact(a, b) {
+      if (b.n === 0n) return null;
+      if (a.d === 1n && b.d === 1n) {
+        if (a.n % b.n !== 0n) return null;
+        return { n: a.n / b.n, d: 1n };
+      }
+      const r = makeRat(a.n * b.d, a.d * b.n);
+      return r.d === 1n ? r : null;
+    },
     square(a) {
-      return makeRat(a.n * a.n, a.d * a.d);
+      // Reduced fractions stay reduced when squared: gcd(n, d) = 1 => gcd(n^2, d^2) = 1
+      return { n: a.n * a.n, d: a.d * a.d };
     },
     sqrt(a) {
       if (a.n < 0n) return null;
@@ -112,6 +172,9 @@
       const sd = isqrtExact(a.d);
       if (sd === null) return null;
       return { n: sn, d: sd };
+    },
+    isTarget(r, targetBig) {
+      return !!r && r.d === 1n && r.n === targetBig;
     },
     isTen(r) {
       return !!r && r.d === 1n && r.n === 10n;
@@ -174,6 +237,7 @@
       squareMode = src.allowSquare ? 'free' : 'off';
     }
     return {
+      target: normalizeTarget(src.target),
       concat,
       allowSqrt: typeof src.allowSqrt === 'boolean' ? src.allowSqrt : DEFAULT_RULES.allowSqrt,
       squareMode,
@@ -238,6 +302,7 @@
 
   function evalAst(node) {
     if (!node || typeof node !== 'object') return null;
+    if (node._val && typeof node._val.n === 'bigint' && typeof node._val.d === 'bigint') return node._val;
     switch (node.type) {
       case 'num': {
         if (node.val && typeof node.val.n === 'bigint' && typeof node.val.d === 'bigint') return node.val;
@@ -359,7 +424,10 @@
     return signedForm(node).absKey;
   }
 
-  function analyzePattern(ast) {
+  function analyzePattern(ast, targetInput) {
+    const target = normalizeTarget(targetInput);
+    const scale = Math.max(1, target / 10);
+    const bigDivThreshold = Math.round(30 * scale);
     let maxVal = 0;
     let hasDivByExpr = false;
     let hasBigDivTarget = false;
@@ -382,7 +450,7 @@
         if ((lv && lv.n === 0n) || (rv && rv.n === 0n)) hasZeroAbsorb = true;
         if (n.op === '/') {
           if (n.right.type !== 'num') hasDivByExpr = true;
-          if (lv && Math.abs(Number(lv.n) / Number(lv.d)) >= 30 && n.left.type !== 'num') hasBigDivTarget = true;
+          if (lv && Math.abs(Number(lv.n) / Number(lv.d)) >= bigDivThreshold && n.left.type !== 'num') hasBigDivTarget = true;
         }
       }
       walk(n.left);
@@ -413,9 +481,13 @@
       return { tier: 'unsolved', score: 999, conceptCount: 0 };
     }
     const rep = res.representative;
+    const target = normalizeTarget(res.rules && res.rules.target);
+    const scale = Math.max(1, target / 10);
+    const maxHigh = Math.round(40 * scale);
+    const maxMid = Math.round(25 * scale);
     const stageBucket = (res.solutionsByStage && res.solutionsByStage[rep.minStage]) || [];
     const conceptCount = stageBucket.length;
-    const p = analyzePattern(rep.ast);
+    const p = analyzePattern(rep.ast, target);
 
     let score = 0;
     if (rep.fractionCount > 0) score += 7;
@@ -429,8 +501,8 @@
     if (rep.parens === 1) score += 1.5;
     if (rep.parens >= 2) score += 2.5;
     if (p.bothCompound && (rep.ast.op === '*' || rep.ast.op === '/')) score += 1;
-    if (p.maxVal >= 40) score += 1.5;
-    else if (p.maxVal >= 25) score += 0.5;
+    if (p.maxVal >= maxHigh) score += 1.5;
+    else if (p.maxVal >= maxMid) score += 0.5;
     if (rep.minStage === 'L2') score += 2.5;
     if (rep.minStage === 'L3') score += 3.5;
     if (rep.isTrivialConcat) score = 1;
@@ -608,10 +680,11 @@
     return raw;
   }
 
-  function formatBreakdown(node) {
+  function formatBreakdown(node, targetInput) {
     if (!node || node.type === 'num') return null;
     const ops = countOperations(node);
     if (ops <= 1) return null;
+    const targetStr = String(normalizeTarget(targetInput));
 
     if (node.type === 'bin') {
       const [leftNode, rightNode] = orderBinaryChildren(node);
@@ -622,15 +695,15 @@
         : node.op === '*' ? MULT_SIGN
         : DIV_SIGN;
       const mid = `${lStr} ${opSym} ${rStr}`;
-      return `= ${mid} = 10`;
+      return `= ${mid} = ${targetStr}`;
     }
     if (node.type === 'sq') {
       const aStr = formatStepChild(node.arg, 'sq', false);
-      return `= ${aStr}\u00b2 = 10`;
+      return `= ${aStr}\u00b2 = ${targetStr}`;
     }
     if (node.type === 'sqrt') {
       const aStr = formatStepChild(node.arg, 'sqrt', false);
-      return `= \u221a${aStr} = 10`;
+      return `= \u221a${aStr} = ${targetStr}`;
     }
     return null;
   }
@@ -849,10 +922,11 @@
     return { ops, usesConsume2: flags.usesConsume2 };
   }
 
-  function formatGoalFrame(ast) {
+  function formatGoalFrame(ast, targetInput) {
     if (!ast || ast.type === 'num') return null;
-    if (ast.type === 'sqrt') return '\u221a\u25a1 = 10';
-    if (ast.type === 'sq') return '(\u25a1)\u00b2 = 10';
+    const targetStr = String(normalizeTarget(targetInput));
+    if (ast.type === 'sqrt') return `\u221a\u25a1 = ${targetStr}`;
+    if (ast.type === 'sq') return `(\u25a1)\u00b2 = ${targetStr}`;
     const [leftNode, rightNode] = orderBinaryChildren(ast);
     const lStr = (leftNode.type === 'num' && leftNode.text.length === 1) ? leftNode.text : '\u25a1';
     const rStr = (rightNode.type === 'num' && rightNode.text.length === 1) ? rightNode.text : '\u25a1';
@@ -860,12 +934,12 @@
       : ast.op === '-' ? MINUS_SIGN
       : ast.op === '*' ? MULT_SIGN
       : DIV_SIGN;
-    return `${lStr} ${opSym} ${rStr} = 10`;
+    return `${lStr} ${opSym} ${rStr} = ${targetStr}`;
   }
 
   function buildHints(rep, rulesInput) {
-    void rulesInput;
     if (!rep || !rep.ast) return [];
+    const target = normalizeTarget((rulesInput && rulesInput.target !== undefined) ? rulesInput.target : rep.target);
     if (rep.isTrivialConcat) {
       return [{ kind: 'ops', ops: [], tags: ['そのまま連結'] }];
     }
@@ -890,8 +964,8 @@
     const hints = [{ kind: 'ops', ops: used.ops, tags }];
     if (opsCount <= 1) return hints;
 
-    const frameText = formatGoalFrame(ast);
-    if (frameText && frameText.includes('\u25a1') && frameText !== `${rep.expr} = 10`) {
+    const frameText = formatGoalFrame(ast, target);
+    if (frameText && frameText.includes('\u25a1') && frameText !== `${rep.expr} = ${target}`) {
       hints.push({ kind: 'frame', text: frameText });
     }
 
@@ -1111,13 +1185,10 @@
     return leaves;
   }
 
-  function checkStageExists(digits, stageConcat, allowSqrt, squareMode, allowFractions, arithOps) {
+  function checkStageExistsBig(digits, stageConcat, allowSqrt, sqMode, allowFrac, ops, targetInfo) {
     const n = digits.length;
     const totalMasks = 1 << n;
     const fullMask = totalMasks - 1;
-    const sqMode = squareMode === 'consume2' || squareMode === 'free' ? squareMode : (squareMode === true ? 'free' : 'off');
-    const allowFrac = allowFractions !== false;
-    const ops = arithOps || DEFAULT_RULES;
     const allowAdd = ops.allowAdd !== false;
     const allowSub = ops.allowSub !== false;
     const allowMul = ops.allowMul !== false;
@@ -1161,7 +1232,6 @@
                     r = Rat.sub(a, b);
                     k = Rat.key(r);
                     if (!out.has(k)) out.set(k, r);
-
                     r = Rat.sub(b, a);
                     k = Rat.key(r);
                     if (!out.has(k)) out.set(k, r);
@@ -1173,15 +1243,15 @@
                   }
                   if (allowDiv) {
                     if (b.n !== 0n) {
-                      r = Rat.div(a, b);
-                      if (allowFrac || r.d === 1n) {
+                      r = allowFrac ? Rat.div(a, b) : Rat.divExact(a, b);
+                      if (r !== null) {
                         k = Rat.key(r);
                         if (!out.has(k)) out.set(k, r);
                       }
                     }
                     if (a.n !== 0n) {
-                      r = Rat.div(b, a);
-                      if (allowFrac || r.d === 1n) {
+                      r = allowFrac ? Rat.div(b, a) : Rat.divExact(b, a);
+                      if (r !== null) {
                         k = Rat.key(r);
                         if (!out.has(k)) out.set(k, r);
                       }
@@ -1234,9 +1304,261 @@
     }
 
     for (let u = 0; u <= maxU; u += 1) {
-      if (dp[fullMask][u].has('10')) return true;
+      if (dp[fullMask][u].has(targetInfo.str)) return true;
     }
     return false;
+  }
+
+  function checkStageExistsIntFast(digits, stageConcat, allowSqrt, sqMode, ops, targetNum) {
+    const n = digits.length;
+    const totalMasks = 1 << n;
+    const fullMask = totalMasks - 1;
+    const allowAdd = ops.allowAdd !== false;
+    const allowSub = ops.allowSub !== false;
+    const allowMul = ops.allowMul !== false;
+    const allowDiv = ops.allowDiv !== false;
+    const allowUnary = allowSqrt || sqMode !== 'off';
+    const maxU = allowUnary ? 1 : 0;
+    const dp = new Array(totalMasks);
+    for (let m = 0; m < totalMasks; m += 1) {
+      dp[m] = maxU === 1 ? [new Set(), new Set()] : [new Set()];
+    }
+
+    const leaves = buildConcatLeaves(digits, stageConcat);
+    for (let i = 0; i < leaves.length; i += 1) {
+      const leaf = leaves[i];
+      const v = Number(leaf.text);
+      if (v > SAFE_INT_LIMIT) return FAST_OVERFLOW;
+      dp[leaf.mask][0].add(v);
+    }
+
+    for (let mask = 1; mask < totalMasks; mask += 1) {
+      let sub = (mask - 1) & mask;
+      while (sub > 0) {
+        const other = mask ^ sub;
+        if (sub < other) {
+          for (let u1 = 0; u1 <= maxU; u1 += 1) {
+            const s1 = dp[sub][u1];
+            if (s1.size === 0) continue;
+            for (let u2 = 0; u2 <= maxU - u1; u2 += 1) {
+              const s2 = dp[other][u2];
+              if (s2.size === 0) continue;
+              const out = dp[mask][u1 + u2];
+              for (const a of s1) {
+                for (const b of s2) {
+                  if (allowAdd) {
+                    const r = a + b;
+                    if (r > SAFE_INT_LIMIT || r < -SAFE_INT_LIMIT) return FAST_OVERFLOW;
+                    out.add(r);
+                  }
+                  if (allowSub) {
+                    const r1 = a - b;
+                    if (r1 > SAFE_INT_LIMIT || r1 < -SAFE_INT_LIMIT) return FAST_OVERFLOW;
+                    out.add(r1);
+                    const r2 = b - a;
+                    out.add(r2);
+                  }
+                  if (allowMul) {
+                    const r = a * b;
+                    if (r > SAFE_INT_LIMIT || r < -SAFE_INT_LIMIT) return FAST_OVERFLOW;
+                    out.add(r);
+                  }
+                  if (allowDiv) {
+                    if (b !== 0 && a % b === 0) out.add(a / b);
+                    if (a !== 0 && b % a === 0) out.add(b / a);
+                  }
+                }
+              }
+            }
+          }
+        }
+        sub = (sub - 1) & mask;
+      }
+
+      if (allowUnary) {
+        const dst = dp[mask][1];
+        if (sqMode === 'free' || allowSqrt) {
+          const src = dp[mask][0];
+          for (const a of src) {
+            if (sqMode === 'free') {
+              if (a > SAFE_PAIR_LIMIT || a < -SAFE_PAIR_LIMIT) return FAST_OVERFLOW;
+              dst.add(a * a);
+            }
+            if (allowSqrt && a >= 0) {
+              const s = Math.round(Math.sqrt(a));
+              if (s * s === a) dst.add(s);
+            }
+          }
+        }
+        if (sqMode === 'consume2') {
+          for (let i = 0; i < n; i += 1) {
+            if (digits[i] !== '2') continue;
+            const bit = 1 << i;
+            if ((mask & bit) === 0) continue;
+            const baseMask = mask ^ bit;
+            if (baseMask === 0) continue;
+            const src = dp[baseMask][0];
+            for (const a of src) {
+              if (a > SAFE_PAIR_LIMIT || a < -SAFE_PAIR_LIMIT) return FAST_OVERFLOW;
+              dst.add(a * a);
+            }
+          }
+        }
+      }
+    }
+
+    for (let u = 0; u <= maxU; u += 1) {
+      if (dp[fullMask][u].has(targetNum)) return true;
+    }
+    return false;
+  }
+
+  function checkStageExistsFracFast(digits, stageConcat, allowSqrt, sqMode, ops, targetNum) {
+    const n = digits.length;
+    const totalMasks = 1 << n;
+    const fullMask = totalMasks - 1;
+    const allowAdd = ops.allowAdd !== false;
+    const allowSub = ops.allowSub !== false;
+    const allowMul = ops.allowMul !== false;
+    const allowDiv = ops.allowDiv !== false;
+    const allowUnary = allowSqrt || sqMode !== 'off';
+    const maxU = allowUnary ? 1 : 0;
+    const dp = new Array(totalMasks);
+    for (let m = 0; m < totalMasks; m += 1) {
+      dp[m] = maxU === 1 ? [new Map(), new Map()] : [new Map()];
+    }
+
+    function addRatFast(map, num, den) {
+      if (den === 0) return;
+      if (num === 0) {
+        if (!map.has('0')) map.set('0', [0, 1]);
+        return;
+      }
+      if (den < 0) {
+        num = -num;
+        den = -den;
+      }
+      if (den > 1) {
+        const g = gcdInt(num, den);
+        if (g > 1) {
+          num /= g;
+          den /= g;
+        }
+      }
+      if (num > SAFE_PAIR_LIMIT || num < -SAFE_PAIR_LIMIT || den > SAFE_PAIR_LIMIT) {
+        throw FAST_OVERFLOW;
+      }
+      const k = den === 1 ? String(num) : `${num}/${den}`;
+      if (!map.has(k)) map.set(k, [num, den]);
+    }
+
+    try {
+      const leaves = buildConcatLeaves(digits, stageConcat);
+      for (let i = 0; i < leaves.length; i += 1) {
+        const v = Number(leaves[i].text);
+        if (v > SAFE_PAIR_LIMIT) return FAST_OVERFLOW;
+        const k = String(v);
+        if (!dp[leaves[i].mask][0].has(k)) dp[leaves[i].mask][0].set(k, [v, 1]);
+      }
+
+      for (let mask = 1; mask < totalMasks; mask += 1) {
+        let sub = (mask - 1) & mask;
+        while (sub > 0) {
+          const other = mask ^ sub;
+          if (sub < other) {
+            for (let u1 = 0; u1 <= maxU; u1 += 1) {
+              const m1 = dp[sub][u1];
+              if (m1.size === 0) continue;
+              const arr1 = Array.from(m1.values());
+              for (let u2 = 0; u2 <= maxU - u1; u2 += 1) {
+                const m2 = dp[other][u2];
+                if (m2.size === 0) continue;
+                const arr2 = Array.from(m2.values());
+                const out = dp[mask][u1 + u2];
+                for (let i = 0; i < arr1.length; i += 1) {
+                  const an = arr1[i][0];
+                  const ad = arr1[i][1];
+                  for (let j = 0; j < arr2.length; j += 1) {
+                    const bn = arr2[j][0];
+                    const bd = arr2[j][1];
+                    const den = ad * bd;
+                    if (allowAdd) {
+                      addRatFast(out, an * bd + bn * ad, den);
+                    }
+                    if (allowSub) {
+                      const d1 = an * bd - bn * ad;
+                      addRatFast(out, d1, den);
+                      addRatFast(out, -d1, den);
+                    }
+                    if (allowMul) {
+                      addRatFast(out, an * bn, den);
+                    }
+                    if (allowDiv) {
+                      if (bn !== 0) addRatFast(out, an * bd, ad * bn);
+                      if (an !== 0) addRatFast(out, bn * ad, bd * an);
+                    }
+                  }
+                }
+              }
+            }
+          }
+          sub = (sub - 1) & mask;
+        }
+
+        if (allowUnary) {
+          const dst = dp[mask][1];
+          if (sqMode === 'free' || allowSqrt) {
+            for (const pair of dp[mask][0].values()) {
+              const an = pair[0];
+              const ad = pair[1];
+              if (sqMode === 'free') {
+                addRatFast(dst, an * an, ad * ad);
+              }
+              if (allowSqrt && an >= 0) {
+                const sn = Math.round(Math.sqrt(an));
+                if (sn * sn === an) {
+                  const sd = Math.round(Math.sqrt(ad));
+                  if (sd * sd === ad) addRatFast(dst, sn, sd);
+                }
+              }
+            }
+          }
+          if (sqMode === 'consume2') {
+            for (let i = 0; i < n; i += 1) {
+              if (digits[i] !== '2') continue;
+              const bit = 1 << i;
+              if ((mask & bit) === 0) continue;
+              const baseMask = mask ^ bit;
+              if (baseMask === 0) continue;
+              for (const pair of dp[baseMask][0].values()) {
+                addRatFast(dst, pair[0] * pair[0], pair[1] * pair[1]);
+              }
+            }
+          }
+        }
+      }
+
+      const targetStr = String(targetNum);
+      for (let u = 0; u <= maxU; u += 1) {
+        if (dp[fullMask][u].has(targetStr)) return true;
+      }
+      return false;
+    } catch (err) {
+      if (err === FAST_OVERFLOW) return FAST_OVERFLOW;
+      throw err;
+    }
+  }
+
+  function checkStageExists(digits, stageConcat, allowSqrt, squareMode, allowFractions, arithOps) {
+    const sqMode = squareMode === 'consume2' || squareMode === 'free' ? squareMode : (squareMode === true ? 'free' : 'off');
+    const allowFrac = allowFractions !== false;
+    const ops = arithOps || DEFAULT_RULES;
+    const targetInfo = makeTargetInfo(ops.target);
+    const fast = allowFrac
+      ? checkStageExistsFracFast(digits, stageConcat, allowSqrt, sqMode, ops, targetInfo.num)
+      : checkStageExistsIntFast(digits, stageConcat, allowSqrt, sqMode, ops, targetInfo.num);
+    if (fast !== FAST_OVERFLOW) return fast;
+    return checkStageExistsBig(digits, stageConcat, allowSqrt, sqMode, allowFrac, ops, targetInfo);
   }
 
   // Fast check for non-negative integer (+, -, *) L1 solvability (no division, no negative intermediates)
@@ -1274,7 +1596,7 @@
         sub = (sub - 1) & mask;
       }
     }
-    return dp[fullMask].has(10);
+    return dp[fullMask].has(rules.target);
   }
 
   function isSolvableFast(digits, rulesInput) {
@@ -1334,7 +1656,7 @@
 
   // Construct state entry from AST
   function makeLeafState(leaf) {
-    const ast = { type: 'num', text: leaf.text };
+    const ast = { type: 'num', text: leaf.text, _val: leaf.val };
     const canon = leaf.text;
     const meta = {
       ast,
@@ -1362,8 +1684,20 @@
   }
 
   function makeBinState(op, left, right, val) {
-    const ast = { type: 'bin', op, left: left.ast, right: right.ast };
-    const canon = canonicalKey(ast);
+    const ast = { type: 'bin', op, left: left.ast, right: right.ast, _val: val };
+    let canon;
+    if (op === '-' || op === '/') {
+      canon = `(${op}:${left.canon},${right.canon})`;
+    } else if (
+      !(left.ast.type === 'bin' && left.ast.op === op)
+      && !(right.ast.type === 'bin' && right.ast.op === op)
+    ) {
+      canon = left.canon <= right.canon
+        ? `(${op}:${left.canon},${right.canon})`
+        : `(${op}:${right.canon},${left.canon})`;
+    } else {
+      canon = canonicalKey(ast);
+    }
     const usesAdjConcat = (left.usesAdjConcat || right.usesAdjConcat) ? 1 : 0;
     const usesFreeConcat = (left.usesFreeConcat || right.usesFreeConcat) ? 1 : 0;
     const concatCount = left.concatCount + right.concatCount;
@@ -1398,9 +1732,9 @@
   function makeUnaryState(kind, arg, val, consumedBitIdx) {
     const consumesTwo = typeof consumedBitIdx === 'number';
     const ast = consumesTwo
-      ? { type: kind, arg: arg.ast, consumesTwo: true }
-      : { type: kind, arg: arg.ast };
-    const canon = canonicalKey(ast);
+      ? { type: kind, arg: arg.ast, consumesTwo: true, _val: val }
+      : { type: kind, arg: arg.ast, _val: val };
+    const canon = `(${kind}:${arg.canon})`;
     const order = consumesTwo ? arg.order.concat([consumedBitIdx]) : arg.order;
     const complexity = arg.complexity + computeNodeComplexity(ast, val);
     const meta = {
@@ -1428,11 +1762,14 @@
     return meta;
   }
 
-  function finalizeSolution(st, ck) {
+  function finalizeSolution(st, ck, targetInfo) {
+    const targetNum = targetInfo ? targetInfo.num : DEFAULT_TARGET;
+    const targetStr = targetInfo ? targetInfo.str : String(DEFAULT_TARGET);
     const fmt = formatExpressionRaw(st.ast, null, false);
     const minStage = classifyMinStage(st);
-    const pat = analyzePattern(st.ast);
+    const pat = analyzePattern(st.ast, targetNum);
     return {
+      target: targetNum,
       expr: fmt.text,
       ast: st.ast,
       canonicalKey: st.canon,
@@ -1451,7 +1788,7 @@
       divCount: st.divCount,
       mulCount: st.mulCount,
       trivialUnaryCount: st.trivialUnaryCount,
-      isTrivialConcat: st.ast.type === 'num' && st.ast.text === '10',
+      isTrivialConcat: st.ast.type === 'num' && st.ast.text === targetStr,
       complexity: st.complexity,
       hasBigDivTarget: pat.hasBigDivTarget ? 1 : 0,
       hasDivByExpr: pat.hasDivByExpr ? 1 : 0,
@@ -1461,6 +1798,18 @@
       parens: fmt.parens,
       inversions: st.inversions
     };
+  }
+
+  function canReachTargetFromFull(val, uSum, cfg, targetInfo) {
+    if (!val || val.d !== 1n) return false;
+    if (val.n === targetInfo.big) return true;
+    if (uSum === 0) {
+      if (cfg.allowSqrt && val.n === targetInfo.sqBig) return true;
+      if (cfg.squareMode === 'free' && targetInfo.sqrtIntBig !== null) {
+        if (val.n === targetInfo.sqrtIntBig || val.n === -targetInfo.sqrtIntBig) return true;
+      }
+    }
+    return false;
   }
 
   function detectNotableTag(ast) {
@@ -1475,8 +1824,9 @@
     return null;
   }
 
-  // Sampling helper: selects genuine diverse partials & near-10 full misses without faking
-  function createStageSampler(stage, maxPartial, maxFullMiss) {
+  // Sampling helper: selects genuine diverse partials & near-target full misses without faking
+  function createStageSampler(stage, maxPartial, maxFullMiss, targetInfo) {
+    const tInfo = targetInfo || makeTargetInfo(DEFAULT_TARGET);
     const partials = [];
     const closeMisses = [];
     const farMisses = [];
@@ -1488,9 +1838,9 @@
     return {
       record(ast, val, isFull) {
         if (isFull) {
-          if (Rat.isTen(val)) return;
+          if (Rat.isTarget(val, tInfo.big)) return;
           missSeen += 1;
-          const diff = val.n - 10n * val.d;
+          const diff = val.n - tInfo.big * val.d;
           const absDiff = diff < 0n ? -diff : diff;
           const isClose = absDiff <= 3n * val.d && val.d <= 4n;
           if (isClose) {
@@ -1536,6 +1886,7 @@
 
   function stageConfigFor(stage, rules) {
     const ops = {
+      target: rules.target,
       allowFractions: rules.allowFractions,
       allowAdd: rules.allowAdd,
       allowSub: rules.allowSub,
@@ -1557,7 +1908,8 @@
     }, ops);
   }
 
-  function makeStageRunner(digits, cfg, runId, globalSeenCanon, globalByStage, sampleLimitPerStage) {
+  function makeStageRunner(digits, cfg, runId, globalSeenCanon, globalByStage, sampleLimitPerStage, collectSamples) {
+    const targetInfo = makeTargetInfo(cfg.target);
     const n = digits.length;
     const totalMasks = 1 << n;
     const fullMask = totalMasks - 1;
@@ -1572,15 +1924,17 @@
 
     const leaves = buildConcatLeaves(digits, cfg.concat);
     for (let i = 0; i < leaves.length; i += 1) {
-      const st = makeLeafState(leaves[i]);
-      const bucket = dp[leaves[i].mask][0];
+      const leaf = leaves[i];
+      if (leaf.mask === fullMask && !canReachTargetFromFull(leaf.val, 0, cfg, targetInfo)) continue;
+      const st = makeLeafState(leaf);
+      const bucket = dp[leaf.mask][0];
       const prev = bucket.get(st.canon);
       if (!prev || compareSubStates(st, prev) < 0) bucket.set(st.canon, st);
     }
 
     const maxPartial = Math.max(4, Math.floor((sampleLimitPerStage || 14) * 0.6));
     const maxMiss = Math.max(3, Math.floor((sampleLimitPerStage || 14) * 0.4));
-    const sampler = createStageSampler(cfg.stage, maxPartial, maxMiss);
+    const sampler = collectSamples ? createStageSampler(cfg.stage, maxPartial, maxMiss, targetInfo) : null;
 
     const startTime = nowMs();
     let evaluatedOps = 0;
@@ -1613,8 +1967,20 @@
       }
     }
 
+    function emitBinOp(op, left, right, val, out, isFull, uSum) {
+      evaluatedOps += 1;
+      if (isFull && !canReachTargetFromFull(val, uSum, cfg, targetInfo)) {
+        if (sampler) sampler.record({ type: 'bin', op, left: left.ast, right: right.ast, _val: val }, val, true);
+        return;
+      }
+      const st = makeBinState(op, left, right, val);
+      insertCandidate(out, st);
+      if (sampler) sampler.record(st.ast, val, isFull);
+    }
+
     function stepPair(leftMask, rightMask) {
       const isFull = (leftMask | rightMask) === fullMask;
+      const allowFrac = cfg.allowFractions;
       for (let u1 = 0; u1 <= maxU; u1 += 1) {
         const b1 = dp[leftMask][u1];
         if (b1.size === 0) continue;
@@ -1623,66 +1989,36 @@
           const b2 = dp[rightMask][u2];
           if (b2.size === 0) continue;
           const arr2 = Array.from(b2.values());
-          const out = dp[mask][u1 + u2];
+          const uSum = u1 + u2;
+          const out = dp[mask][uSum];
           for (let i = 0; i < arr1.length; i += 1) {
             const left = arr1[i];
+            const lv = left.val;
             for (let j = 0; j < arr2.length; j += 1) {
               const right = arr2[j];
+              const rv = right.val;
 
-              let val;
-              let st;
-
-              // +
               if (cfg.allowAdd) {
-                val = Rat.add(left.val, right.val);
-                st = makeBinState('+', left, right, val);
-                evaluatedOps += 1;
-                insertCandidate(out, st);
-                sampler.record(st.ast, val, isFull);
+                emitBinOp('+', left, right, Rat.add(lv, rv), out, isFull, uSum);
               }
-
-              // - (left - right & right - left)
               if (cfg.allowSub) {
-                val = Rat.sub(left.val, right.val);
-                st = makeBinState('-', left, right, val);
-                evaluatedOps += 1;
-                insertCandidate(out, st);
-                sampler.record(st.ast, val, isFull);
-
-                val = Rat.sub(right.val, left.val);
-                st = makeBinState('-', right, left, val);
-                evaluatedOps += 1;
-                insertCandidate(out, st);
-                sampler.record(st.ast, val, isFull);
+                emitBinOp('-', left, right, Rat.sub(lv, rv), out, isFull, uSum);
+                emitBinOp('-', right, left, Rat.sub(rv, lv), out, isFull, uSum);
               }
-
-              // *
               if (cfg.allowMul) {
-                val = Rat.mul(left.val, right.val);
-                st = makeBinState('*', left, right, val);
-                evaluatedOps += 1;
-                insertCandidate(out, st);
-                sampler.record(st.ast, val, isFull);
+                emitBinOp('*', left, right, Rat.mul(lv, rv), out, isFull, uSum);
               }
-
-              // / (left / right & right / left)
               if (cfg.allowDiv) {
-                if (right.val.n !== 0n) {
-                  val = Rat.div(left.val, right.val);
-                  if (cfg.allowFractions || val.d === 1n) {
-                    st = makeBinState('/', left, right, val);
-                    evaluatedOps += 1;
-                    insertCandidate(out, st);
-                    sampler.record(st.ast, val, isFull);
+                if (rv.n !== 0n) {
+                  const val = allowFrac ? Rat.div(lv, rv) : Rat.divExact(lv, rv);
+                  if (val !== null) {
+                    emitBinOp('/', left, right, val, out, isFull, uSum);
                   }
                 }
-                if (left.val.n !== 0n) {
-                  val = Rat.div(right.val, left.val);
-                  if (cfg.allowFractions || val.d === 1n) {
-                    st = makeBinState('/', right, left, val);
-                    evaluatedOps += 1;
-                    insertCandidate(out, st);
-                    sampler.record(st.ast, val, isFull);
+                if (lv.n !== 0n) {
+                  const val = allowFrac ? Rat.div(rv, lv) : Rat.divExact(rv, lv);
+                  if (val !== null) {
+                    emitBinOp('/', right, left, val, out, isFull, uSum);
                   }
                 }
               }
@@ -1690,6 +2026,22 @@
           }
         }
       }
+    }
+
+    function emitUnaryOp(kind, arg, val, dst, isFull, consumedBitIdx) {
+      evaluatedOps += 1;
+      if (isFull && !Rat.isTarget(val, targetInfo.big)) {
+        if (sampler) {
+          const astLite = typeof consumedBitIdx === 'number'
+            ? { type: kind, arg: arg.ast, consumesTwo: true, _val: val }
+            : { type: kind, arg: arg.ast, _val: val };
+          sampler.record(astLite, val, true);
+        }
+        return;
+      }
+      const st = makeUnaryState(kind, arg, val, consumedBitIdx);
+      insertCandidate(dst, st);
+      if (sampler) sampler.record(st.ast, val, isFull);
     }
 
     function stepUnary() {
@@ -1701,19 +2053,12 @@
         for (let i = 0; i < arr.length; i += 1) {
           const arg = arr[i];
           if (cfg.squareMode === 'free') {
-            const val = Rat.square(arg.val);
-            const st = makeUnaryState('sq', arg, val);
-            evaluatedOps += 1;
-            insertCandidate(dst, st);
-            sampler.record(st.ast, val, isFull);
+            emitUnaryOp('sq', arg, Rat.square(arg.val), dst, isFull);
           }
           if (cfg.allowSqrt) {
             const val = Rat.sqrt(arg.val);
             if (val !== null && (cfg.allowFractions || val.d === 1n)) {
-              const st = makeUnaryState('sqrt', arg, val);
-              evaluatedOps += 1;
-              insertCandidate(dst, st);
-              sampler.record(st.ast, val, isFull);
+              emitUnaryOp('sqrt', arg, val, dst, isFull);
             }
           }
         }
@@ -1730,11 +2075,7 @@
           const arr = Array.from(src.values());
           for (let i = 0; i < arr.length; i += 1) {
             const arg = arr[i];
-            const val = Rat.square(arg.val);
-            const st = makeUnaryState('sq', arg, val, bIdx);
-            evaluatedOps += 1;
-            insertCandidate(dst, st);
-            sampler.record(st.ast, val, isFull);
+            emitUnaryOp('sq', arg, Rat.square(arg.val), dst, isFull, bIdx);
           }
         }
       }
@@ -1767,17 +2108,17 @@
       let totalAtStage = 0;
       for (let u = 0; u <= maxU; u += 1) {
         for (const st of dp[fullMask][u].values()) {
-          if (!Rat.isTen(st.val)) continue;
+          if (!Rat.isTarget(st.val, targetInfo.big)) continue;
           totalAtStage += 1;
           const ck = conceptKey(st.ast);
           const prev = globalSeenCanon.get(ck);
           if (!prev) {
-            const sol = finalizeSolution(st, ck);
+            const sol = finalizeSolution(st, ck, targetInfo);
             globalSeenCanon.set(ck, sol);
             globalByStage[sol.minStage].push(sol);
             addedAtStage.push(sol);
           } else {
-            const cand = finalizeSolution(st, ck);
+            const cand = finalizeSolution(st, ck, targetInfo);
             if (compareCandidates(cand, prev) < 0) {
               // Replace with strictly shallower/simpler representation and re-bucket
               const oldArr = globalByStage[prev.minStage];
@@ -1797,7 +2138,7 @@
       }
 
       const stageElapsed = nowMs() - startTime;
-      const samples = sampler.flush();
+      const samples = sampler ? sampler.flush() : [];
       const stageHit = globalByStage[cfg.stage].length > 0 ? globalByStage[cfg.stage][0] : null;
       return {
         evaluatedOps,
@@ -1807,7 +2148,7 @@
         solved: globalSeenCanon.size > 0,
         samples,
         hitSample: stageHit
-          ? { stage: cfg.stage, expr: stageHit.expr, valueText: '10', isFull: true, isHit: true }
+          ? { stage: cfg.stage, expr: stageHit.expr, valueText: targetInfo.str, isFull: true, isHit: true }
           : null,
         runId,
         addedCount: addedAtStage.length
@@ -1886,7 +2227,7 @@
       const cfg = stageConfigFor(stages[sIdx], rules);
       emit(onEvent, { type: 'stage_start', runId, stage: cfg.stage, label: cfg.label, isAdditional: mode === 'all' && sIdx > 0 });
 
-      const runner = makeStageRunner(digits, cfg, runId, globalSeenCanon, globalByStage, sampleLimitPerStage);
+      const runner = makeStageRunner(digits, cfg, runId, globalSeenCanon, globalByStage, sampleLimitPerStage, typeof onEvent === 'function');
       while (!runner.isDone()) runner.stepOnce();
       const info = runner.finish();
       stagesRun += 1;
@@ -1912,7 +2253,7 @@
           runId,
           stage: info.hitSample.stage,
           expr: info.hitSample.expr,
-          valueText: '10',
+          valueText: String(rules.target),
           isFull: true,
           isClose: false,
           notable: null,
@@ -1980,7 +2321,7 @@
       const cfg = stageConfigFor(stages[sIdx], rules);
       emit(onEvent, { type: 'stage_start', runId, stage: cfg.stage, label: cfg.label, isAdditional: mode === 'all' && sIdx > 0 });
 
-      const runner = makeStageRunner(digits, cfg, runId, globalSeenCanon, globalByStage, sampleLimitPerStage);
+      const runner = makeStageRunner(digits, cfg, runId, globalSeenCanon, globalByStage, sampleLimitPerStage, typeof onEvent === 'function');
       let sliceStart = nowMs();
       while (!runner.isDone()) {
         runner.stepOnce();
@@ -2015,7 +2356,7 @@
           runId,
           stage: info.hitSample.stage,
           expr: info.hitSample.expr,
-          valueText: '10',
+          valueText: String(rules.target),
           isFull: true,
           isClose: false,
           notable: null,
@@ -2050,34 +2391,67 @@
     if (!rules.allowAdd && !rules.allowSub && !rules.allowMul && !rules.allowDiv) {
       return true;
     }
-    if (!rules.allowAdd && !rules.allowSub && !rules.allowMul && rules.allowDiv && !rules.allowFractions) {
+    if (!rules.allowAdd && !rules.allowSub && !rules.allowMul && rules.allowDiv && !rules.allowFractions && rules.target >= 10) {
       return true;
     }
     return false;
   }
 
+  const _catalogCache = new Map();
   const _comboDifficultyCache = new Map();
-  function getComboPool(digitCount, rules) {
-    const key = `${digitCount}|${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}|${rules.allowFractions ? 1 : 0}|${rules.allowAdd ? 1 : 0}${rules.allowSub ? 1 : 0}${rules.allowMul ? 1 : 0}${rules.allowDiv ? 1 : 0}`;
-    if (_comboDifficultyCache.has(key)) return _comboDifficultyCache.get(key);
+
+  function catalogCacheKey(digitCount, rulesInput) {
+    return `${digitCount}::${rulesKey(rulesInput)}`;
+  }
+
+  function buildPoolsFromItems(items) {
     const pools = { easy: [], normal: [], hard: [], solvable: [] };
-    const combos = generateCombinations(digitCount);
-    for (let i = 0; i < combos.length; i += 1) {
-      const d = combos[i];
-      if (!isSolvableFast(d, rules)) continue;
-      pools.solvable.push(d);
-      const res = solveSync(d, rules, { mode: 'representative' });
-      if (res.solved && res.representative) {
-        const tier = evaluateDifficulty(res).tier;
-        if (tier === 'easy' || tier === 'normal' || tier === 'hard') {
-          pools[tier].push(d);
-        }
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (!item || !item.solved) continue;
+      pools.solvable.push(item.digits);
+      if (item.difficulty === 'easy' || item.difficulty === 'normal' || item.difficulty === 'hard') {
+        pools[item.difficulty].push(item.digits);
       }
     }
-    if (_comboDifficultyCache.size >= 24) {
-      const oldest = _comboDifficultyCache.keys().next().value;
-      _comboDifficultyCache.delete(oldest);
+    return pools;
+  }
+
+  function getCatalogCache(digitCount, rulesInput) {
+    const key = catalogCacheKey(digitCount, rulesInput);
+    return _catalogCache.has(key) ? _catalogCache.get(key) : null;
+  }
+
+  function setCatalogCache(digitCount, rulesInput, items) {
+    const key = catalogCacheKey(digitCount, rulesInput);
+    if (_catalogCache.size >= 16 && !_catalogCache.has(key)) {
+      _catalogCache.delete(_catalogCache.keys().next().value);
     }
+    _catalogCache.set(key, items);
+    if (_comboDifficultyCache.size >= 24 && !_comboDifficultyCache.has(key)) {
+      _comboDifficultyCache.delete(_comboDifficultyCache.keys().next().value);
+    }
+    _comboDifficultyCache.set(key, buildPoolsFromItems(items));
+  }
+
+  function getComboPool(digitCount, rules) {
+    const key = catalogCacheKey(digitCount, rules);
+    if (_comboDifficultyCache.has(key)) return _comboDifficultyCache.get(key);
+    const cachedItems = _catalogCache.get(key);
+    if (cachedItems) {
+      const pools = buildPoolsFromItems(cachedItems);
+      _comboDifficultyCache.set(key, pools);
+      return pools;
+    }
+    const combos = generateCombinations(digitCount);
+    const items = new Array(combos.length);
+    for (let i = 0; i < combos.length; i += 1) {
+      items[i] = classifyCatalogItem(combos[i], rules);
+    }
+    const pools = buildPoolsFromItems(items);
+    if (_catalogCache.size >= 16) _catalogCache.delete(_catalogCache.keys().next().value);
+    _catalogCache.set(key, items);
+    if (_comboDifficultyCache.size >= 24) _comboDifficultyCache.delete(_comboDifficultyCache.keys().next().value);
     _comboDifficultyCache.set(key, pools);
     return pools;
   }
@@ -2107,7 +2481,7 @@
 
   const _twoDigitDifficultyCache = new Map();
   function getTwoDigitPool(difficulty, rules) {
-    const key = `${difficulty}|${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}|${rules.allowFractions ? 1 : 0}|${rules.allowAdd ? 1 : 0}${rules.allowSub ? 1 : 0}${rules.allowMul ? 1 : 0}${rules.allowDiv ? 1 : 0}`;
+    const key = `${difficulty}|${rulesKey(rules)}`;
     if (_twoDigitDifficultyCache.has(key)) return _twoDigitDifficultyCache.get(key);
     const list = [];
     for (let v = 10; v <= 99; v += 1) {
@@ -2347,12 +2721,18 @@
 
   const api = {
     VERSION: APP_VERSION,
+    DEFAULT_TARGET,
+    TARGET_PRESETS,
+    MIN_TARGET,
+    MAX_TARGET,
     DEFAULT_RULES,
     STAGE_META,
     RULE_TIER,
     Rat,
+    normalizeTarget,
     normalizeInput,
     normalizeRules,
+    rulesKey,
     hasExtensions,
     getEnabledStages,
     getStageLabel,
@@ -2372,6 +2752,8 @@
     checkSolvability,
     generateCombinations,
     classifyCatalogItem,
+    getCatalogCache,
+    setCatalogCache,
     solveSync,
     solveAsync,
     generateRandomProblem
