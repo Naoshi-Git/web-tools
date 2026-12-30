@@ -1,12 +1,14 @@
-/* Make 10 Mini App UI Controller v3.5.1 */
+/* Make 10 Mini App UI Controller v3.5.2 */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.1';
-  const SETTINGS_KEY = 'make10:settings:v1';
+  const APP_VERSION = '3.5.2';
+  const SETTINGS_KEY = 'make10:settings:v2';
+  const LEGACY_SETTINGS_KEY = 'make10:settings:v1';
+  const TEMP_EXT_RULES = { concat: 'adjacent', allowSqrt: true, squareMode: 'consume2' };
   const PAGE_SIZE = 50;
   const PLAYBACK_STEP_MS = 38;
-  const MAX_PLAYBACK_LINES = 16;
+  const MAX_PLAYBACK_LINES = 14;
 
   const Solver = global.Make10Solver;
   if (!Solver) {
@@ -15,9 +17,9 @@
   }
 
   const DEFAULT_SETTINGS = {
-    concat: 'adjacent',
-    squareMode: 'consume2', // 'off' | 'consume2' | 'free'
-    allowSqrt: true,
+    concat: 'none',
+    squareMode: 'off', // 'off' | 'consume2' | 'free'
+    allowSqrt: false,
     showSignal: false,
     instantReveal: false,
     randomDigits: 4,
@@ -27,29 +29,37 @@
   function loadSettings() {
     try {
       const raw = global.localStorage.getItem(SETTINGS_KEY);
-      if (!raw) return Object.assign({}, DEFAULT_SETTINGS);
-      const parsed = JSON.parse(raw);
-      let squareMode = DEFAULT_SETTINGS.squareMode;
-      if (parsed.squareMode === 'off' || parsed.squareMode === 'consume2' || parsed.squareMode === 'free') {
-        squareMode = parsed.squareMode;
-      } else if (typeof parsed.allowSquare === 'boolean') {
-        squareMode = parsed.allowSquare ? 'free' : 'off';
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        let squareMode = DEFAULT_SETTINGS.squareMode;
+        if (parsed.squareMode === 'off' || parsed.squareMode === 'consume2' || parsed.squareMode === 'free') {
+          squareMode = parsed.squareMode;
+        }
+        const randomDifficulty = ['easy', 'normal', 'hard', 'any'].includes(parsed.randomDifficulty)
+          ? parsed.randomDifficulty
+          : 'normal';
+        return {
+          concat: ['none', 'adjacent', 'free'].includes(parsed.concat) ? parsed.concat : 'none',
+          squareMode,
+          allowSqrt: parsed.allowSqrt === true,
+          showSignal: parsed.showSignal === true,
+          instantReveal: parsed.instantReveal === true,
+          randomDigits: [2, 3, 4].includes(Number(parsed.randomDigits)) ? Number(parsed.randomDigits) : 4,
+          randomDifficulty
+        };
       }
-      let randomDifficulty = DEFAULT_SETTINGS.randomDifficulty;
-      if (['easy', 'normal', 'hard', 'any'].includes(parsed.randomDifficulty)) {
-        randomDifficulty = parsed.randomDifficulty;
-      } else if (parsed.randomIncludeUnsolvable === true) {
-        randomDifficulty = 'any';
+      // Migrate display/random prefs only; rule defaults start at pure arithmetic
+      const legacyRaw = global.localStorage.getItem(LEGACY_SETTINGS_KEY);
+      if (legacyRaw) {
+        const legacy = JSON.parse(legacyRaw);
+        return Object.assign({}, DEFAULT_SETTINGS, {
+          showSignal: legacy.showSignal === true,
+          instantReveal: legacy.instantReveal === true,
+          randomDigits: [2, 3, 4].includes(Number(legacy.randomDigits)) ? Number(legacy.randomDigits) : 4,
+          randomDifficulty: ['easy', 'normal', 'hard', 'any'].includes(legacy.randomDifficulty) ? legacy.randomDifficulty : 'normal'
+        });
       }
-      return {
-        concat: ['none', 'adjacent', 'free'].includes(parsed.concat) ? parsed.concat : 'adjacent',
-        squareMode,
-        allowSqrt: parsed.allowSqrt !== false,
-        showSignal: parsed.showSignal === true,
-        instantReveal: parsed.instantReveal === true,
-        randomDigits: [2, 3, 4].includes(Number(parsed.randomDigits)) ? Number(parsed.randomDigits) : 4,
-        randomDifficulty
-      };
+      return Object.assign({}, DEFAULT_SETTINGS);
     } catch (_) {
       return Object.assign({}, DEFAULT_SETTINGS);
     }
@@ -88,6 +98,8 @@
     lampYellow: document.getElementById('m10LampYellow'),
     lampRed: document.getElementById('m10LampRed'),
     signalLegend: document.getElementById('m10SignalLegend'),
+    legendGreenText: document.getElementById('m10LegendGreenText'),
+    legendYellowText: document.getElementById('m10LegendYellowText'),
     solveBtn: document.getElementById('m10SolveBtn'),
     randomBtn: document.getElementById('m10RandomBtn'),
     randomBtnLabel: document.getElementById('m10RandomBtnLabel'),
@@ -105,6 +117,7 @@
     exprMain: document.getElementById('m10ExprMain'),
     exprBreakdown: document.getElementById('m10ExprBreakdown'),
     unsolvedActions: document.getElementById('m10UnsolvedActions'),
+    tryExtBtn: document.getElementById('m10TryExtBtn'),
     openRulesBtn: document.getElementById('m10OpenRulesBtn'),
     nextAfterUnsolvedBtn: document.getElementById('m10NextAfterUnsolvedBtn'),
     allWrap: document.getElementById('m10AllWrap'),
@@ -151,7 +164,8 @@
     allOpen: false,
     termCollapsed: false,
     helpTrigger: null,
-    lastSolveTrace: null
+    lastSolveTrace: null,
+    activeRulesOverride: null
   };
 
   function rulesCacheKey(rules) {
@@ -211,6 +225,7 @@
 
   function resetResultView() {
     state.currentResult = null;
+    state.activeRulesOverride = null;
     state.renderedCount = 0;
     state.allOpen = false;
     state.termCollapsed = false;
@@ -248,9 +263,27 @@
     el.allMoreWrap.hidden = true;
   }
 
-  function setSignalVisual(status, stage) {
+  function updateSignalLegendTexts() {
+    const rules = getRules(state.settings);
+    const ext = Solver.hasExtensions(rules);
+    if (!ext) {
+      el.legendGreenText.textContent = '+ − ×';
+      el.legendYellowText.textContent = '÷ · 分数';
+      return;
+    }
+    el.legendGreenText.textContent = '+ − × ÷';
+    const parts = [];
+    if (rules.concat !== 'none') parts.push('連結');
+    if (rules.allowSqrt) parts.push('√');
+    if (rules.squareMode !== 'off') parts.push('x²');
+    el.legendYellowText.textContent = parts.join(' · ') || '拡張';
+  }
+
+  function setSignalVisual(status, stage, subTier) {
     state.signalState = status;
     state.signalStage = stage || null;
+
+    updateSignalLegendTexts();
 
     el.lampGreen.classList.toggle('is-on', status === 'green');
     el.lampYellow.classList.toggle('is-on', status === 'yellow');
@@ -263,10 +296,13 @@
 
     let aria = '信号（未判定）';
     if (status === 'pending') aria = '判定中';
-    else if (status === 'green') aria = '緑: 四則で解ける';
+    else if (status === 'green') aria = subTier === 'basic' ? '緑: + − × で解ける' : '緑: 四則で解ける';
     else if (status === 'yellow') {
-      const stLabel = stage ? stageBadgeText(stage, getRules(state.settings)) : '拡張';
-      aria = `黄: ${stLabel}`;
+      if (subTier === 'advanced') aria = '黄: ÷ や分数・負数が必要';
+      else {
+        const stLabel = stage ? stageBadgeText(stage, getRules(state.settings)) : '拡張';
+        aria = `黄: ${stLabel}`;
+      }
     } else if (status === 'red') aria = '赤: 解なし';
     else if (status === 'error') aria = '判定エラー';
     el.signalBtn.setAttribute('aria-label', aria);
@@ -280,9 +316,10 @@
   function updateSignalVisibility() {
     const show = state.settings.showSignal;
     el.signalWrap.hidden = !show;
+    updateSignalLegendTexts();
     if (!show) {
       closeSignalLegend();
-      setSignalVisual('idle', null);
+      setSignalVisual('idle', null, null);
     }
   }
 
@@ -294,7 +331,7 @@
     updateSignalVisibility();
     if (!state.settings.showSignal) return;
     if (!state.normalized.ok) {
-      setSignalVisual('idle', null);
+      setSignalVisual('idle', null, null);
       return;
     }
 
@@ -303,11 +340,11 @@
     const cacheKey = `${digits}::${rulesCacheKey(rules)}`;
     if (state.signalCache.has(cacheKey)) {
       const cached = state.signalCache.get(cacheKey);
-      setSignalVisual(cached.signal, cached.shallowestStage);
+      setSignalVisual(cached.signal, cached.shallowestStage, cached.subTier);
       return;
     }
 
-    setSignalVisual('pending', null);
+    setSignalVisual('pending', null, null);
     const expectedRun = state.activeRunId;
     state.signalTimer = global.setTimeout(() => {
       state.signalTimer = null;
@@ -317,10 +354,10 @@
         const check = Solver.checkSolvability(digits, rules);
         if (state.activeRunId !== expectedRun) return;
         state.signalCache.set(cacheKey, check);
-        setSignalVisual(check.signal, check.shallowestStage);
+        setSignalVisual(check.signal, check.shallowestStage, check.subTier);
       } catch (_) {
         if (state.activeRunId !== expectedRun) return;
-        setSignalVisual('error', null);
+        setSignalVisual('error', null, null);
       }
     }, 60);
   }
@@ -406,21 +443,32 @@
   function appendTermLine(entry) {
     const li = document.createElement('li');
     li.className = 'm10-term-line';
-    if (entry.kind === 'stage') li.classList.add('is-stage');
-    else if (entry.kind === 'hit') li.classList.add('is-hit');
-    else if (entry.kind === 'miss') li.classList.add('is-miss');
-    else li.classList.add('is-expr');
+    if (entry.kind === 'stage') {
+      li.classList.add('is-stage');
+      const text = document.createElement('span');
+      text.className = 'm10-term-text';
+      text.textContent = entry.text;
+      li.appendChild(text);
+    } else {
+      if (entry.kind === 'hit') li.classList.add('is-hit');
+      else if (entry.kind === 'miss') li.classList.add('is-miss');
+      else {
+        li.classList.add('is-expr');
+        if (entry.isClose) li.classList.add('is-close');
+        else if (entry.isNotable) li.classList.add('is-notable');
+      }
 
-    const tag = document.createElement('span');
-    tag.className = 'm10-term-tag';
-    tag.textContent = entry.tag;
+      const gutter = document.createElement('span');
+      gutter.className = 'm10-term-gutter';
+      gutter.textContent = entry.gutter;
 
-    const text = document.createElement('span');
-    text.className = 'm10-term-text';
-    text.textContent = entry.text;
+      const text = document.createElement('span');
+      text.className = 'm10-term-text';
+      text.textContent = entry.text;
 
-    li.appendChild(tag);
-    li.appendChild(text);
+      li.appendChild(gutter);
+      li.appendChild(text);
+    }
     el.termLines.appendChild(li);
 
     if (el.termBody && !el.termBody.hidden) {
@@ -431,25 +479,49 @@
   function buildPlaybackEntries(events, rules, isCached) {
     const entries = [];
     const sampleEvents = [];
+    let lastStageHeader = null;
     for (let i = 0; i < events.length; i += 1) {
       const ev = events[i];
       if (ev.type === 'stage_start') {
         const label = ev.label || (Solver.getStageLabel ? Solver.getStageLabel(ev.stage, rules) : ev.stage);
-        entries.push({ kind: 'stage', tag: ev.stage, text: isCached ? `${label} (cache)` : label });
+        if (label !== lastStageHeader) {
+          entries.push({ kind: 'stage', text: isCached ? `${label} (cache)` : label });
+          lastStageHeader = label;
+        }
       } else if (ev.type === 'eval_sample') {
         if (ev.isHit) {
-          entries.push({ kind: 'hit', tag: 'OK', text: `${ev.expr} = ${ev.valueText}` });
+          entries.push({ kind: 'hit', gutter: '\u2713', text: `${ev.expr} = ${ev.valueText}` });
         } else {
           sampleEvents.push(ev);
           if (sampleEvents.length <= MAX_PLAYBACK_LINES) {
-            entries.push({ kind: 'expr', tag: ev.stage, text: `${ev.expr} = ${ev.valueText}` });
+            let gutter = ev.isFull ? '\u203a' : '\u00b7';
+            let isNotable = false;
+            if (ev.isClose) {
+              gutter = '~';
+            } else if (ev.notable === 'sqrt') {
+              gutter = '\u221a';
+              isNotable = true;
+            } else if (ev.notable === 'sq') {
+              gutter = '\u00b2';
+              isNotable = true;
+            } else if (ev.notable === 'concat') {
+              gutter = '\u2016';
+              isNotable = true;
+            }
+            entries.push({
+              kind: 'expr',
+              gutter,
+              isClose: !!ev.isClose,
+              isNotable,
+              text: `${ev.expr} = ${ev.valueText}`
+            });
           }
         }
       } else if (ev.type === 'stage_complete') {
         if (!ev.solved) {
           entries.push({
             kind: 'miss',
-            tag: ev.stage,
+            gutter: '\u00d7',
             text: `0 (${ev.evaluatedOps.toLocaleString()} ops · ${formatMs(ev.elapsedMs)})`
           });
         }
@@ -458,31 +530,74 @@
     return entries;
   }
 
-  function renderResultCard(result, rules) {
+  function appendTokens(container, tokens) {
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (tok.children) {
+        const span = document.createElement('span');
+        span.className = `m10-hl m10-hl-${tok.group % 3}`;
+        appendTokens(span, tok.children);
+        container.appendChild(span);
+      } else if (typeof tok.group === 'number') {
+        const span = document.createElement('span');
+        span.className = `m10-hl m10-hl-${tok.group % 3}`;
+        span.textContent = tok.text;
+        container.appendChild(span);
+      } else {
+        container.appendChild(document.createTextNode(tok.text));
+      }
+    }
+  }
+
+  function renderResultCard(result, rules, isTempExt) {
     el.result.hidden = false;
     el.resultNote.hidden = true;
     el.exprBreakdown.hidden = true;
+    el.exprBreakdown.textContent = '';
     el.unsolvedActions.hidden = true;
+    el.tryExtBtn.hidden = true;
     el.allWrap.hidden = true;
 
     if (result.solved && result.representative) {
       const rep = result.representative;
       const stage = rep.minStage || result.shallowestStage || 'L1';
-      el.stageBadge.textContent = stageBadgeText(stage, rules);
-      el.stageBadge.className = `t3-badge m10-stage-badge ${stage === 'L1' ? 'is-l1' : 'is-ext'}`;
+      el.stageBadge.textContent = Solver.getSubStageLabel ? Solver.getSubStageLabel(rep, rules) : stageBadgeText(stage, rules);
+      el.stageBadge.className = `t3-badge m10-stage-badge ${stage === 'L1' && rep.arithTier <= 1 ? 'is-l1' : 'is-ext'}`;
 
-      if (rep.isTrivialConcat) {
+      if (isTempExt) {
+        el.resultNote.textContent = '一時拡張';
+        el.resultNote.hidden = false;
+      } else if (rep.isTrivialConcat) {
         el.resultNote.textContent = '連結のみ';
         el.resultNote.hidden = false;
       }
 
       el.exprMain.classList.remove('is-unsolved');
-      el.exprMain.textContent = `${rep.expr} = 10`;
-
-      const breakdown = Solver.formatBreakdown ? Solver.formatBreakdown(rep.ast) : null;
-      if (breakdown) {
-        el.exprBreakdown.textContent = breakdown;
-        el.exprBreakdown.hidden = false;
+      el.exprMain.textContent = '';
+      const plan = Solver.buildHighlightPlan ? Solver.buildHighlightPlan(rep.ast) : null;
+      if (plan) {
+        appendTokens(el.exprMain, plan.mainTokens);
+        el.exprMain.appendChild(document.createTextNode(' = 10'));
+        if (plan.steps && plan.steps.length > 0) {
+          for (let s = 0; s < plan.steps.length; s += 1) {
+            const line = document.createElement('div');
+            line.className = 'm10-step-line';
+            line.appendChild(document.createTextNode('= '));
+            appendTokens(line, plan.steps[s]);
+            if (s === plan.steps.length - 1) {
+              line.appendChild(document.createTextNode(' = 10'));
+            }
+            el.exprBreakdown.appendChild(line);
+          }
+          el.exprBreakdown.hidden = false;
+        }
+      } else {
+        el.exprMain.textContent = `${rep.expr} = 10`;
+        const breakdown = Solver.formatBreakdown ? Solver.formatBreakdown(rep.ast) : null;
+        if (breakdown) {
+          el.exprBreakdown.textContent = breakdown;
+          el.exprBreakdown.hidden = false;
+        }
       }
 
       el.allWrap.hidden = false;
@@ -495,14 +610,23 @@
       el.stageBadge.className = 't3-badge m10-stage-badge is-none';
       el.exprMain.classList.add('is-unsolved');
       el.exprMain.textContent = '解なし';
+      const userRules = getRules(state.settings);
+      const canExpand = !isTempExt && (userRules.concat === 'none' || !userRules.allowSqrt || userRules.squareMode === 'off');
+      el.tryExtBtn.hidden = !canExpand;
       el.unsolvedActions.hidden = false;
     }
 
-    if (state.settings.showSignal) {
+    if (state.settings.showSignal && !isTempExt) {
       if (result.solved) {
-        setSignalVisual(result.shallowestStage === 'L1' ? 'green' : 'yellow', result.shallowestStage);
+        const ext = Solver.hasExtensions(rules);
+        if (!ext) {
+          const isBasic = result.representative && result.representative.arithTier <= 1;
+          setSignalVisual(isBasic ? 'green' : 'yellow', 'L1', isBasic ? 'basic' : 'advanced');
+        } else {
+          setSignalVisual(result.shallowestStage === 'L1' ? 'green' : 'yellow', result.shallowestStage, null);
+        }
       } else {
-        setSignalVisual('red', null);
+        setSignalVisual('red', null, null);
       }
     }
   }
@@ -571,7 +695,7 @@
     }
   }
 
-  function finalizeSolvePresentation(result, rules, isCached) {
+  function finalizeSolvePresentation(result, rules, isCached, isTempExt) {
     el.skipBtn.hidden = true;
     el.termToggleBtn.hidden = false;
     el.termDot.className = `m10-term-dot ${result.solved ? 'is-solved' : 'is-unsolved'}`;
@@ -579,7 +703,7 @@
     const opsText = typeof result.totalEvaluatedOps === 'number' ? `${result.totalEvaluatedOps.toLocaleString()} ops` : '';
     el.termMeta.textContent = [opsText, formatMs(result.elapsedMs)].filter(Boolean).join(' · ');
 
-    renderResultCard(result, rules);
+    renderResultCard(result, rules, !!isTempExt);
     scrollToElement(el.result, 'smooth');
   }
 
@@ -619,9 +743,10 @@
     tick();
   }
 
-  async function handleSolveClick() {
+  async function handleSolveClick(overrideRules) {
     if (!state.normalized.ok) return;
 
+    const isTempExt = !!overrideRules;
     el.input.blur();
     closeSignalLegend();
 
@@ -633,7 +758,8 @@
     cancelActiveRuns();
     resetResultView();
 
-    const rules = getRules(state.settings);
+    const rules = Solver.normalizeRules(overrideRules || getRules(state.settings));
+    state.activeRulesOverride = isTempExt ? rules : null;
     const cacheKey = `${digits}::${rulesCacheKey(rules)}`;
     const runId = state.activeRunId;
     const abortCtrl = new AbortController();
@@ -654,7 +780,7 @@
       playEntries(entries, state.settings.instantReveal, () => {
         if (state.activeRunId !== runId) return;
         state.activeAbort = null;
-        finalizeSolvePresentation(cachedResult, rules, true);
+        finalizeSolvePresentation(cachedResult, rules, true, isTempExt);
       });
       return;
     }
@@ -677,8 +803,8 @@
       el.termDot.className = 'm10-term-dot is-unsolved';
       el.termTitle.textContent = 'error';
       el.termMeta.textContent = '';
-      appendTermLine({ kind: 'miss', tag: 'ERR', text: err && err.message ? err.message : 'error' });
-      if (state.settings.showSignal) setSignalVisual('error', null);
+      appendTermLine({ kind: 'miss', gutter: '!', text: err && err.message ? err.message : 'error' });
+      if (state.settings.showSignal && !isTempExt) setSignalVisual('error', null, null);
       return;
     }
 
@@ -688,11 +814,14 @@
 
     state.currentResult = result;
     state.lastSolveTrace = { key: cacheKey, events: collectedEvents, result };
-    if (state.settings.showSignal) {
+    if (state.settings.showSignal && !isTempExt) {
+      const ext = Solver.hasExtensions(rules);
+      const isBasic = !ext && result.representative && result.representative.arithTier <= 1;
       state.signalCache.set(cacheKey, {
         solvable: result.solved,
         shallowestStage: result.shallowestStage,
-        signal: result.solved ? (result.shallowestStage === 'L1' ? 'green' : 'yellow') : 'red',
+        subTier: ext ? null : (result.solved ? (isBasic ? 'basic' : 'advanced') : null),
+        signal: result.solved ? ((!ext && !isBasic) || (ext && result.shallowestStage !== 'L1') ? 'yellow' : 'green') : 'red',
         elapsedMs: result.elapsedMs
       });
     }
@@ -701,7 +830,7 @@
     playEntries(entries, state.settings.instantReveal, () => {
       if (state.activeRunId !== runId) return;
       state.activeAbort = null;
-      finalizeSolvePresentation(result, rules, false);
+      finalizeSolvePresentation(result, rules, false, isTempExt);
     });
   }
 
@@ -715,7 +844,7 @@
       return;
     }
 
-    const rules = getRules(state.settings);
+    const rules = state.activeRulesOverride || getRules(state.settings);
     if (state.currentResult.allStagesEnumerated) {
       state.allOpen = true;
       el.allPanel.hidden = false;
@@ -939,7 +1068,8 @@
       el.input.focus();
     });
 
-    el.solveBtn.addEventListener('click', handleSolveClick);
+    el.solveBtn.addEventListener('click', () => handleSolveClick(null));
+    el.tryExtBtn.addEventListener('click', () => handleSolveClick(TEMP_EXT_RULES));
     el.randomBtn.addEventListener('click', handleRandomClick);
     el.nextAfterUnsolvedBtn.addEventListener('click', handleRandomClick);
 
