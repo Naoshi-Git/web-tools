@@ -59,7 +59,7 @@ test('9886 block merges place result at second tile, track steps, match represen
 });
 
 test('1199 exact rational fraction merges reach 10 accurately', () => {
-  const s0 = Play.createSession('1199', Solver.DEFAULT_RULES);
+  const s0 = Play.createSession('1199', Object.assign({}, Solver.DEFAULT_RULES, { allowFractions: true }));
   const r1 = Play.applyBinary(s0, 1, '/', 3); // 1 / 9 = 1/9
   assert.equal(r1.ok, true);
   assert.equal(r1.session.blocks.find((b) => b.id === r1.session.lastMergedId).label, '1/9');
@@ -230,10 +230,11 @@ test('History helpers deduplicate, preserve status rank, strip pending expr, cap
   assert.equal(list[0].status, 'played');
   assert.equal(list[0].expr, '8 × 8 − 9 × 6');
 
-  // Cap at 40 entries, newest first
-  for (let i = 0; i < 45; i += 1) {
+  // Cap at 40 entries, newest first (use 45 distinct sorted combinations so permutation dedup doesn't shrink below 40)
+  const combos45 = Solver.generateCombinations(4).slice(0, 45);
+  for (let i = 0; i < combos45.length; i += 1) {
     list = Play.History.upsertEntry(list, {
-      digits: String(1000 + i),
+      digits: combos45[i],
       rules: Solver.DEFAULT_RULES,
       source: 'random',
       status: 'pending',
@@ -241,13 +242,13 @@ test('History helpers deduplicate, preserve status rank, strip pending expr, cap
     });
   }
   assert.equal(list.length, 40);
-  assert.equal(list[0].digits, '1044');
+  assert.equal(list[0].digits, combos45[44]);
 
   // Persist & reload
   assert.equal(Play.History.saveHistory(storage, list), true);
   const reloaded = Play.History.loadHistory(storage);
   assert.equal(reloaded.length, 40);
-  assert.equal(reloaded[0].digits, '1044');
+  assert.equal(reloaded[0].digits, combos45[44]);
 
   // Remove one & clear all
   const afterDel = Play.History.removeEntry(reloaded, reloaded[0].id);
@@ -511,7 +512,7 @@ test('allowFractions false rejects non-integer division, allows integer/negative
   assert.equal(list[0].rules.allowFractions, false);
   assert.equal(list[1].rules.allowFractions, true);
 
-  // Legacy stored entry without allowFractions migrates to true
+  // Legacy stored entry without allowFractions/arithOps migrates to fractions OFF, all 4 ops ON
   const legacyStorage = createMockStorage({
     [Play.HISTORY_KEY]: JSON.stringify([
       { digits: '1199', rules: { concat: 'none', allowSqrt: false, squareMode: 'off' }, source: 'manual', status: 'solved', expr: '(1 ÷ 9 + 1) × 9', stage: 'L1', timestamp: 150 }
@@ -519,6 +520,89 @@ test('allowFractions false rejects non-integer division, allows integer/negative
   });
   const migrated = Play.History.loadHistory(legacyStorage);
   assert.equal(migrated.length, 1);
-  assert.equal(migrated[0].rules.allowFractions, true);
-  assert.equal(migrated[0].id, '1199::none|0|off|1');
+  assert.equal(migrated[0].rules.allowFractions, false);
+  assert.equal(migrated[0].rules.allowAdd, true);
+  assert.equal(migrated[0].rules.allowSub, true);
+  assert.equal(migrated[0].rules.allowMul, true);
+  assert.equal(migrated[0].rules.allowDiv, true);
+  assert.equal(migrated[0].id, '1199::none|0|off|0|1111');
+});
+
+test('Individual arithmetic operator OFF rules disable ops, reject applyBinary cleanly, and isolate history IDs', () => {
+  const rules = Object.assign({}, Solver.DEFAULT_RULES, { allowMul: false, allowDiv: false });
+  const s = Play.createSession('9886', rules);
+  const allowed = Play.getAllowedOpsForTile(s, 1);
+  assert.equal(allowed.add, true);
+  assert.equal(allowed.sub, true);
+  assert.equal(allowed.mul, false);
+  assert.equal(allowed.div, false);
+  assert.equal(allowed.bin, true);
+
+  const badMul = Play.applyBinary(s, 2, '*', 3);
+  assert.equal(badMul.ok, false);
+  assert.equal(badMul.error, '「×」は設定でOFFです');
+  assert.deepEqual(badMul.session.blocks.map((b) => b.label), ['9', '8', '8', '6']);
+
+  const badDiv = Play.applyBinary(s, 2, '/', 3);
+  assert.equal(badDiv.ok, false);
+  assert.equal(badDiv.error, '「÷」は設定でOFFです');
+
+  const noAddSub = Object.assign({}, Solver.DEFAULT_RULES, { allowAdd: false, allowSub: false });
+  const s2 = Play.createSession('12', noAddSub);
+  assert.equal(Play.applyBinary(s2, 1, '+', 2).error, '「+」は設定でOFFです');
+  assert.equal(Play.applyBinary(s2, 1, '-', 2).error, '「−」は設定でOFFです');
+
+  const allOff = Object.assign({}, Solver.DEFAULT_RULES, { allowAdd: false, allowSub: false, allowMul: false, allowDiv: false });
+  const sOff = Play.createSession('12', allOff);
+  assert.equal(Play.getAllowedOpsForTile(sOff, 1).bin, false);
+
+  // History ID separates operator sets
+  let list = [];
+  list = Play.History.upsertEntry(list, {
+    digits: '9886',
+    rules: Solver.DEFAULT_RULES,
+    source: 'manual',
+    status: 'solved',
+    expr: '8 × 8 − 9 × 6',
+    stage: 'L1',
+    timestamp: 100
+  });
+  list = Play.History.upsertEntry(list, {
+    digits: '9886',
+    rules,
+    source: 'manual',
+    status: 'unsolved',
+    timestamp: 200
+  });
+  assert.equal(list.length, 2);
+  assert.notEqual(list[0].id, list[1].id);
+  assert.equal(list[0].rules.allowMul, false);
+  assert.equal(list[1].rules.allowMul, true);
+});
+
+test('matchWithSolver recognizes conceptually equivalent solutions and History collapses permutations unless adjacent concat', () => {
+  // 9980: 9 + 9 + 0 − 8 is conceptually equivalent to representative 9 + 9 − 8 + 0
+  const s = Play.createSession('9980', Solver.DEFAULT_RULES);
+  const a1 = Play.applyBinary(s, 1, '+', 2); // 18
+  const a2 = Play.applyBinary(a1.session, a1.session.lastMergedId, '+', 4); // 18 + 0 = 18
+  const a3 = Play.applyBinary(a2.session, a2.session.lastMergedId, '-', 3); // 18 - 8 = 10
+  assert.equal(a3.session.outcome.status, 'solved');
+  const m = Play.matchWithSolver(a3.session.outcome, '9980', Solver.DEFAULT_RULES);
+  assert.equal(m.isRepresentative, true);
+  assert.equal(m.shallowTotal, 1);
+
+  // History collapses permutations (9886 and 6889) under non-adjacent concat modes
+  let list = [];
+  list = Play.History.upsertEntry(list, { digits: '9886', rules: Solver.DEFAULT_RULES, source: 'random', status: 'pending', timestamp: 100 });
+  list = Play.History.upsertEntry(list, { digits: '6889', rules: Solver.DEFAULT_RULES, source: 'manual', status: 'solved', expr: '8 × 8 − 9 × 6', stage: 'L1', timestamp: 200 });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].digits, '6889');
+  assert.equal(list[0].status, 'solved');
+
+  // Adjacent concat keeps order-sensitive entries separate
+  const adj = Object.assign({}, Solver.DEFAULT_RULES, { concat: 'adjacent' });
+  let adjList = [];
+  adjList = Play.History.upsertEntry(adjList, { digits: '1100', rules: adj, source: 'manual', status: 'pending', timestamp: 100 });
+  adjList = Play.History.upsertEntry(adjList, { digits: '0011', rules: adj, source: 'manual', status: 'pending', timestamp: 200 });
+  assert.equal(adjList.length, 2);
 });

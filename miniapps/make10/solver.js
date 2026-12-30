@@ -1,16 +1,20 @@
-/* Make 10 Exact Rational Solver v3.5.5
+/* Make 10 Exact Rational Solver v3.5.6
  * Classic JS IIFE — works in browser (window.Make10Solver) and Node (module.exports).
  */
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '3.5.5';
+  const APP_VERSION = '3.5.6';
 
   const DEFAULT_RULES = Object.freeze({
     concat: 'none', // 'none' | 'adjacent' | 'free'
     allowSqrt: false,
     squareMode: 'off', // 'off' | 'consume2' | 'free'
-    allowFractions: true
+    allowFractions: false,
+    allowAdd: true,
+    allowSub: true,
+    allowMul: true,
+    allowDiv: true
   });
 
   const STAGE_META = Object.freeze({
@@ -174,7 +178,11 @@
       allowSqrt: typeof src.allowSqrt === 'boolean' ? src.allowSqrt : DEFAULT_RULES.allowSqrt,
       squareMode,
       allowSquare: squareMode !== 'off',
-      allowFractions: typeof src.allowFractions === 'boolean' ? src.allowFractions : DEFAULT_RULES.allowFractions
+      allowFractions: typeof src.allowFractions === 'boolean' ? src.allowFractions : DEFAULT_RULES.allowFractions,
+      allowAdd: typeof src.allowAdd === 'boolean' ? src.allowAdd : DEFAULT_RULES.allowAdd,
+      allowSub: typeof src.allowSub === 'boolean' ? src.allowSub : DEFAULT_RULES.allowSub,
+      allowMul: typeof src.allowMul === 'boolean' ? src.allowMul : DEFAULT_RULES.allowMul,
+      allowDiv: typeof src.allowDiv === 'boolean' ? src.allowDiv : DEFAULT_RULES.allowDiv
     };
   }
 
@@ -188,7 +196,14 @@
 
   function getStageLabel(stage, rulesInput) {
     const rules = normalizeRules(rulesInput);
-    if (stage === 'L1') return '+−×÷';
+    if (stage === 'L1') {
+      const syms = [];
+      if (rules.allowAdd) syms.push('+');
+      if (rules.allowSub) syms.push(MINUS_SIGN);
+      if (rules.allowMul) syms.push(MULT_SIGN);
+      if (rules.allowDiv) syms.push(DIV_SIGN);
+      return syms.length ? syms.join('') : '四則なし';
+    }
     if (stage === 'L2') {
       if (rules.concat === 'free') return '自由連結';
       if (rules.concat === 'adjacent') return '連結';
@@ -250,6 +265,197 @@
       default:
         return null;
     }
+  }
+
+  function comboKey(digits) {
+    return String(digits).split('').sort().join('');
+  }
+
+  function collectLeavesForZero(node, out) {
+    if (!node) return;
+    if (node.type === 'num') {
+      out.push(node.text);
+      return;
+    }
+    if (node.type === 'sq' || node.type === 'sqrt') {
+      collectLeavesForZero(node.arg, out);
+      return;
+    }
+    collectLeavesForZero(node.left, out);
+    collectLeavesForZero(node.right, out);
+  }
+
+  function signedForm(node) {
+    const v = evalAst(node);
+    const isZero = !!(v && v.n === 0n);
+    const isOne = !!(v && v.d === 1n && (v.n === 1n || v.n === -1n));
+    if (node.type === 'num') {
+      return { sign: 1, absKey: node.text, isZero, isOne };
+    }
+    if (node.type === 'sq') {
+      return { sign: 1, absKey: `(sq:${signedForm(node.arg).absKey})`, isZero, isOne };
+    }
+    if (node.type === 'sqrt') {
+      return { sign: 1, absKey: `(sqrt:${signedForm(node.arg).absKey})`, isZero, isOne };
+    }
+    if (node.op === '+' || node.op === '-') {
+      const terms = [];
+      function collectAdd(n, sgn) {
+        if (n.type === 'bin' && (n.op === '+' || n.op === '-')) {
+          collectAdd(n.left, sgn);
+          collectAdd(n.right, n.op === '+' ? sgn : -sgn);
+          return;
+        }
+        const sf = signedForm(n);
+        if (sf.isZero) terms.push({ sgn: 0, key: sf.absKey });
+        else terms.push({ sgn: sgn * sf.sign, key: sf.absKey });
+      }
+      collectAdd(node, 1);
+      const posA = terms.filter((t) => t.sgn > 0).map((t) => t.key).sort();
+      const negA = terms.filter((t) => t.sgn < 0).map((t) => t.key).sort();
+      const zerA = terms.filter((t) => t.sgn === 0).map((t) => t.key).sort();
+      const keyPos = `(+:${posA.join(',')}|-:${negA.join(',')}|0:${zerA.join(',')})`;
+      const keyNeg = `(+:${negA.join(',')}|-:${posA.join(',')}|0:${zerA.join(',')})`;
+      if (keyNeg < keyPos) {
+        return { sign: isZero ? 1 : -1, absKey: keyNeg, isZero, isOne };
+      }
+      return { sign: 1, absKey: keyPos, isZero, isOne };
+    }
+    if (node.op === '*' || node.op === '/') {
+      if (isZero) {
+        const leaves = [];
+        collectLeavesForZero(node, leaves);
+        leaves.sort();
+        return { sign: 1, absKey: `(z:${leaves.join(',')})`, isZero: true, isOne: false };
+      }
+      const num = [];
+      const den = [];
+      const units = [];
+      let overallSign = 1;
+      function collectMul(n, isDen) {
+        if (n.type === 'bin' && (n.op === '*' || n.op === '/')) {
+          collectMul(n.left, isDen);
+          collectMul(n.right, n.op === '*' ? isDen : !isDen);
+          return;
+        }
+        const sf = signedForm(n);
+        overallSign *= sf.sign;
+        if (sf.isOne) units.push(sf.absKey);
+        else if (isDen) den.push(sf.absKey);
+        else num.push(sf.absKey);
+      }
+      collectMul(node, false);
+      num.sort();
+      den.sort();
+      units.sort();
+      return { sign: overallSign, absKey: `(*:${num.join(',')}|/:${den.join(',')}|1:${units.join(',')})`, isZero: false, isOne };
+    }
+    return { sign: 1, absKey: canonicalKey(node), isZero, isOne };
+  }
+
+  // NOTE: absKey drops the overall root sign (e.g. 2 - 5 and 5 - 2 collide).
+  // Use only on expressions already known to share the same value (such as Rat.isTen(val) solutions).
+  function conceptKey(node) {
+    return signedForm(node).absKey;
+  }
+
+  function analyzePattern(ast) {
+    let maxVal = 0;
+    let hasDivByExpr = false;
+    let hasBigDivTarget = false;
+    let hasZeroAbsorb = false;
+    function walk(n) {
+      if (!n) return;
+      const v = evalAst(n);
+      if (v) {
+        const av = Math.abs(Number(v.n) / Number(v.d));
+        if (av > maxVal) maxVal = av;
+      }
+      if (n.type === 'num') return;
+      if (n.type === 'sq' || n.type === 'sqrt') {
+        walk(n.arg);
+        return;
+      }
+      if (n.op === '*' || n.op === '/') {
+        const lv = evalAst(n.left);
+        const rv = evalAst(n.right);
+        if ((lv && lv.n === 0n) || (rv && rv.n === 0n)) hasZeroAbsorb = true;
+        if (n.op === '/') {
+          if (n.right.type !== 'num') hasDivByExpr = true;
+          if (lv && Math.abs(Number(lv.n) / Number(lv.d)) >= 30 && n.left.type !== 'num') hasBigDivTarget = true;
+        }
+      }
+      walk(n.left);
+      walk(n.right);
+    }
+    walk(ast);
+    let bothCompound = false;
+    if (ast && ast.type === 'bin' && ast.op === '*') {
+      let compoundFactors = 0;
+      const stack = [ast];
+      while (stack.length) {
+        const cur = stack.pop();
+        if (cur.type === 'bin' && cur.op === '*') {
+          stack.push(cur.right, cur.left);
+        } else if (cur.type !== 'num') {
+          compoundFactors += 1;
+        }
+      }
+      bothCompound = compoundFactors >= 2;
+    } else if (ast && ast.type === 'bin' && ast.op === '/') {
+      bothCompound = ast.left.type !== 'num' && ast.right.type !== 'num';
+    }
+    return { maxVal, hasDivByExpr, hasBigDivTarget, hasZeroAbsorb, bothCompound };
+  }
+
+  function evaluateDifficulty(res) {
+    if (!res || !res.solved || !res.representative) {
+      return { tier: 'unsolved', score: 999, conceptCount: 0 };
+    }
+    const rep = res.representative;
+    const stageBucket = (res.solutionsByStage && res.solutionsByStage[rep.minStage]) || [];
+    const conceptCount = stageBucket.length;
+    const p = analyzePattern(rep.ast);
+
+    let score = 0;
+    if (rep.fractionCount > 0) score += 7;
+    if (rep.negativeCount > 0) score += 3.5;
+    if (rep.divCount > 0) score += 1.5;
+    if (rep.divCount >= 2) score += 2;
+    if (p.hasDivByExpr) score += 2;
+    if (p.hasBigDivTarget) score += 2.5;
+    if (rep.mulCount > 0 && !p.hasZeroAbsorb) score += 0.8;
+    if (rep.mulCount >= 2) score += 1.5;
+    if (rep.parens === 1) score += 1.5;
+    if (rep.parens >= 2) score += 2.5;
+    if (p.bothCompound && (rep.ast.op === '*' || rep.ast.op === '/')) score += 1;
+    if (p.maxVal >= 40) score += 1.5;
+    else if (p.maxVal >= 25) score += 0.5;
+    if (rep.minStage === 'L2') score += 2.5;
+    if (rep.minStage === 'L3') score += 3.5;
+    if (rep.isTrivialConcat) score = 1;
+
+    const isTrivial = rep.minStage === 'L1'
+      && rep.divCount === 0
+      && rep.parens === 0
+      && rep.negativeCount === 0
+      && (rep.mulCount === 0 || p.hasZeroAbsorb);
+    const len = typeof res.digits === 'string' ? res.digits.length : 4;
+    if (len >= 4) {
+      if (conceptCount === 1 && !isTrivial) score += 1.5;
+      else if (conceptCount === 2 && !isTrivial) score += 0.5;
+      else if (conceptCount >= 6) score -= 1.5;
+      else if (conceptCount >= 4) score -= 0.7;
+    } else if (len === 3) {
+      if (conceptCount === 1 && !isTrivial && score >= 2) score += 0.8;
+      else if (conceptCount >= 3) score -= 0.8;
+    }
+
+    const rounded = Number(score.toFixed(1));
+    let tier = 'easy';
+    if (rounded >= 6.8) tier = 'hard';
+    else if (rounded >= 2.2) tier = 'normal';
+    return { tier, score: rounded, conceptCount };
   }
 
   function canonicalKey(node) {
@@ -778,6 +984,11 @@
     if (a.parens !== b.parens) return a.parens - b.parens;
     if (a.mulCount !== b.mulCount) return a.mulCount - b.mulCount;
     if (a.complexity !== b.complexity) return a.complexity - b.complexity;
+    if ((a.hasBigDivTarget || 0) !== (b.hasBigDivTarget || 0)) return (a.hasBigDivTarget || 0) - (b.hasBigDivTarget || 0);
+    if ((a.hasDivByExpr || 0) !== (b.hasDivByExpr || 0)) return (a.hasDivByExpr || 0) - (b.hasDivByExpr || 0);
+    if ((a.hasBothCompoundMulDiv || 0) !== (b.hasBothCompoundMulDiv || 0)) return (a.hasBothCompoundMulDiv || 0) - (b.hasBothCompoundMulDiv || 0);
+    if ((a.hasZeroAbsorb || 0) !== (b.hasZeroAbsorb || 0)) return (b.hasZeroAbsorb || 0) - (a.hasZeroAbsorb || 0);
+    if ((a.maxVal || 0) !== (b.maxVal || 0)) return (a.maxVal || 0) - (b.maxVal || 0);
     if (a.expr.length !== b.expr.length) return a.expr.length - b.expr.length;
     if (a.inversions !== b.inversions) return a.inversions - b.inversions;
     if (a.expr !== b.expr) return a.expr < b.expr ? -1 : 1;
@@ -900,12 +1111,17 @@
     return leaves;
   }
 
-  function checkStageExists(digits, stageConcat, allowSqrt, squareMode, allowFractions) {
+  function checkStageExists(digits, stageConcat, allowSqrt, squareMode, allowFractions, arithOps) {
     const n = digits.length;
     const totalMasks = 1 << n;
     const fullMask = totalMasks - 1;
     const sqMode = squareMode === 'consume2' || squareMode === 'free' ? squareMode : (squareMode === true ? 'free' : 'off');
     const allowFrac = allowFractions !== false;
+    const ops = arithOps || DEFAULT_RULES;
+    const allowAdd = ops.allowAdd !== false;
+    const allowSub = ops.allowSub !== false;
+    const allowMul = ops.allowMul !== false;
+    const allowDiv = ops.allowDiv !== false;
     const allowUnary = allowSqrt || sqMode !== 'off';
     const maxU = allowUnary ? 1 : 0;
     const dp = new Array(totalMasks);
@@ -934,34 +1150,41 @@
               const out = dp[mask][u1 + u2];
               for (const a of m1.values()) {
                 for (const b of m2.values()) {
-                  let r = Rat.add(a, b);
-                  let k = Rat.key(r);
-                  if (!out.has(k)) out.set(k, r);
-
-                  r = Rat.sub(a, b);
-                  k = Rat.key(r);
-                  if (!out.has(k)) out.set(k, r);
-
-                  r = Rat.sub(b, a);
-                  k = Rat.key(r);
-                  if (!out.has(k)) out.set(k, r);
-
-                  r = Rat.mul(a, b);
-                  k = Rat.key(r);
-                  if (!out.has(k)) out.set(k, r);
-
-                  if (b.n !== 0n) {
-                    r = Rat.div(a, b);
-                    if (allowFrac || r.d === 1n) {
-                      k = Rat.key(r);
-                      if (!out.has(k)) out.set(k, r);
-                    }
+                  let r;
+                  let k;
+                  if (allowAdd) {
+                    r = Rat.add(a, b);
+                    k = Rat.key(r);
+                    if (!out.has(k)) out.set(k, r);
                   }
-                  if (a.n !== 0n) {
-                    r = Rat.div(b, a);
-                    if (allowFrac || r.d === 1n) {
-                      k = Rat.key(r);
-                      if (!out.has(k)) out.set(k, r);
+                  if (allowSub) {
+                    r = Rat.sub(a, b);
+                    k = Rat.key(r);
+                    if (!out.has(k)) out.set(k, r);
+
+                    r = Rat.sub(b, a);
+                    k = Rat.key(r);
+                    if (!out.has(k)) out.set(k, r);
+                  }
+                  if (allowMul) {
+                    r = Rat.mul(a, b);
+                    k = Rat.key(r);
+                    if (!out.has(k)) out.set(k, r);
+                  }
+                  if (allowDiv) {
+                    if (b.n !== 0n) {
+                      r = Rat.div(a, b);
+                      if (allowFrac || r.d === 1n) {
+                        k = Rat.key(r);
+                        if (!out.has(k)) out.set(k, r);
+                      }
+                    }
+                    if (a.n !== 0n) {
+                      r = Rat.div(b, a);
+                      if (allowFrac || r.d === 1n) {
+                        k = Rat.key(r);
+                        if (!out.has(k)) out.set(k, r);
+                      }
                     }
                   }
                 }
@@ -1017,7 +1240,9 @@
   }
 
   // Fast check for non-negative integer (+, -, *) L1 solvability (no division, no negative intermediates)
-  function checkBasicL1Exists(digits) {
+  function checkBasicL1Exists(digits, rulesInput) {
+    const rules = normalizeRules(rulesInput);
+    if (!rules.allowAdd && !rules.allowSub && !rules.allowMul) return false;
     const n = digits.length;
     const totalMasks = 1 << n;
     const fullMask = totalMasks - 1;
@@ -1036,10 +1261,12 @@
           if (s1.size > 0 && s2.size > 0) {
             for (const a of s1) {
               for (const b of s2) {
-                out.add(a + b);
-                if (a >= b) out.add(a - b);
-                else out.add(b - a);
-                out.add(a * b);
+                if (rules.allowAdd) out.add(a + b);
+                if (rules.allowSub) {
+                  if (a >= b) out.add(a - b);
+                  else out.add(b - a);
+                }
+                if (rules.allowMul) out.add(a * b);
               }
             }
           }
@@ -1050,6 +1277,24 @@
     return dp[fullMask].has(10);
   }
 
+  function isSolvableFast(digits, rulesInput) {
+    const rules = normalizeRules(rulesInput);
+    if (checkStageExists(digits, 'none', false, 'off', rules.allowFractions, rules)) {
+      return true;
+    }
+    if (rules.concat !== 'none') {
+      if (checkStageExists(digits, rules.concat, false, 'off', rules.allowFractions, rules)) {
+        return true;
+      }
+    }
+    if (rules.allowSqrt || rules.squareMode !== 'off') {
+      if (checkStageExists(digits, rules.concat, rules.allowSqrt, rules.squareMode, rules.allowFractions, rules)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function checkSolvability(digitsInput, rulesInput) {
     const start = nowMs();
     const norm = normalizeInput(digitsInput);
@@ -1058,86 +1303,31 @@
     }
     const digits = norm.digits;
     const rules = normalizeRules(rulesInput);
-    const extEnabled = hasExtensions(rules);
 
-    if (!extEnabled) {
-      // Pure arithmetic mode: green = (+−× integer >= 0), yellow = (÷ / negative / fraction), red = unsolved
-      if (checkBasicL1Exists(digits)) {
-        return {
-          solvable: true,
-          shallowestStage: 'L1',
-          subTier: 'basic',
-          signalMode: 'arithmetic',
-          signal: 'green',
-          elapsedMs: nowMs() - start
-        };
-      }
-      if (checkStageExists(digits, 'none', false, 'off', rules.allowFractions)) {
-        return {
-          solvable: true,
-          shallowestStage: 'L1',
-          subTier: 'advanced',
-          signalMode: 'arithmetic',
-          signal: 'yellow',
-          elapsedMs: nowMs() - start
-        };
-      }
+    if (!isSolvableFast(digits, rules)) {
       return {
         solvable: false,
         shallowestStage: null,
-        subTier: null,
-        signalMode: 'arithmetic',
-        signal: 'red',
+        difficulty: 'unsolved',
+        difficultyScore: 999,
+        conceptCount: 0,
+        signal: 'unsolved',
         elapsedMs: nowMs() - start
       };
     }
 
-    // L1: basic arithmetic
-    if (checkStageExists(digits, 'none', false, 'off', rules.allowFractions)) {
-      return {
-        solvable: true,
-        shallowestStage: 'L1',
-        subTier: null,
-        signalMode: 'extension',
-        signal: 'green',
-        elapsedMs: nowMs() - start
-      };
-    }
-
-    // L2: concat
-    if (rules.concat !== 'none') {
-      if (checkStageExists(digits, rules.concat, false, 'off', rules.allowFractions)) {
-        return {
-          solvable: true,
-          shallowestStage: 'L2',
-          subTier: null,
-          signalMode: 'extension',
-          signal: 'yellow',
-          elapsedMs: nowMs() - start
-        };
-      }
-    }
-
-    // L3: unary (sqrt / square) + allowed concat
-    if (rules.allowSqrt || rules.squareMode !== 'off') {
-      if (checkStageExists(digits, rules.concat, rules.allowSqrt, rules.squareMode, rules.allowFractions)) {
-        return {
-          solvable: true,
-          shallowestStage: 'L3',
-          subTier: null,
-          signalMode: 'extension',
-          signal: 'yellow',
-          elapsedMs: nowMs() - start
-        };
-      }
-    }
-
+    const res = solveSync(digits, rules, { mode: 'representative' });
+    const diff = evaluateDifficulty(res);
+    const signal = diff.tier === 'hard'
+      ? 'red'
+      : (diff.tier === 'normal' ? 'yellow' : (diff.tier === 'easy' ? 'green' : 'unsolved'));
     return {
-      solvable: false,
-      shallowestStage: null,
-      subTier: null,
-      signalMode: 'extension',
-      signal: 'red',
+      solvable: res.solved,
+      shallowestStage: res.shallowestStage,
+      difficulty: diff.tier,
+      difficultyScore: diff.score,
+      conceptCount: diff.conceptCount,
+      signal,
       elapsedMs: nowMs() - start
     };
   }
@@ -1238,13 +1428,15 @@
     return meta;
   }
 
-  function finalizeSolution(st) {
+  function finalizeSolution(st, ck) {
     const fmt = formatExpressionRaw(st.ast, null, false);
     const minStage = classifyMinStage(st);
+    const pat = analyzePattern(st.ast);
     return {
       expr: fmt.text,
       ast: st.ast,
       canonicalKey: st.canon,
+      conceptKey: ck || conceptKey(st.ast),
       minStage,
       ruleTier: st.ruleTier,
       arithTier: st.arithTier,
@@ -1261,6 +1453,11 @@
       trivialUnaryCount: st.trivialUnaryCount,
       isTrivialConcat: st.ast.type === 'num' && st.ast.text === '10',
       complexity: st.complexity,
+      hasBigDivTarget: pat.hasBigDivTarget ? 1 : 0,
+      hasDivByExpr: pat.hasDivByExpr ? 1 : 0,
+      hasBothCompoundMulDiv: (pat.bothCompound && (st.ast.op === '*' || st.ast.op === '/')) ? 1 : 0,
+      hasZeroAbsorb: pat.hasZeroAbsorb ? 1 : 0,
+      maxVal: pat.maxVal,
       parens: fmt.parens,
       inversions: st.inversions
     };
@@ -1338,20 +1535,26 @@
   }
 
   function stageConfigFor(stage, rules) {
+    const ops = {
+      allowFractions: rules.allowFractions,
+      allowAdd: rules.allowAdd,
+      allowSub: rules.allowSub,
+      allowMul: rules.allowMul,
+      allowDiv: rules.allowDiv
+    };
     if (stage === 'L1') {
-      return { stage: 'L1', concat: 'none', allowSqrt: false, squareMode: 'off', allowFractions: rules.allowFractions, label: getStageLabel('L1', rules) };
+      return Object.assign({ stage: 'L1', concat: 'none', allowSqrt: false, squareMode: 'off', label: getStageLabel('L1', rules) }, ops);
     }
     if (stage === 'L2') {
-      return { stage: 'L2', concat: rules.concat, allowSqrt: false, squareMode: 'off', allowFractions: rules.allowFractions, label: getStageLabel('L2', rules) };
+      return Object.assign({ stage: 'L2', concat: rules.concat, allowSqrt: false, squareMode: 'off', label: getStageLabel('L2', rules) }, ops);
     }
-    return {
+    return Object.assign({
       stage: 'L3',
       concat: rules.concat,
       allowSqrt: rules.allowSqrt,
       squareMode: rules.squareMode,
-      allowFractions: rules.allowFractions,
       label: getStageLabel('L3', rules)
-    };
+    }, ops);
   }
 
   function makeStageRunner(digits, cfg, runId, globalSeenCanon, globalByStage, sampleLimitPerStage) {
@@ -1426,53 +1629,61 @@
             for (let j = 0; j < arr2.length; j += 1) {
               const right = arr2[j];
 
+              let val;
+              let st;
+
               // +
-              let val = Rat.add(left.val, right.val);
-              let st = makeBinState('+', left, right, val);
-              evaluatedOps += 1;
-              insertCandidate(out, st);
-              sampler.record(st.ast, val, isFull);
-
-              // - (left - right)
-              val = Rat.sub(left.val, right.val);
-              st = makeBinState('-', left, right, val);
-              evaluatedOps += 1;
-              insertCandidate(out, st);
-              sampler.record(st.ast, val, isFull);
-
-              // - (right - left)
-              val = Rat.sub(right.val, left.val);
-              st = makeBinState('-', right, left, val);
-              evaluatedOps += 1;
-              insertCandidate(out, st);
-              sampler.record(st.ast, val, isFull);
-
-              // *
-              val = Rat.mul(left.val, right.val);
-              st = makeBinState('*', left, right, val);
-              evaluatedOps += 1;
-              insertCandidate(out, st);
-              sampler.record(st.ast, val, isFull);
-
-              // / (left / right)
-              if (right.val.n !== 0n) {
-                val = Rat.div(left.val, right.val);
-                if (cfg.allowFractions || val.d === 1n) {
-                  st = makeBinState('/', left, right, val);
-                  evaluatedOps += 1;
-                  insertCandidate(out, st);
-                  sampler.record(st.ast, val, isFull);
-                }
+              if (cfg.allowAdd) {
+                val = Rat.add(left.val, right.val);
+                st = makeBinState('+', left, right, val);
+                evaluatedOps += 1;
+                insertCandidate(out, st);
+                sampler.record(st.ast, val, isFull);
               }
 
-              // / (right / left)
-              if (left.val.n !== 0n) {
-                val = Rat.div(right.val, left.val);
-                if (cfg.allowFractions || val.d === 1n) {
-                  st = makeBinState('/', right, left, val);
-                  evaluatedOps += 1;
-                  insertCandidate(out, st);
-                  sampler.record(st.ast, val, isFull);
+              // - (left - right & right - left)
+              if (cfg.allowSub) {
+                val = Rat.sub(left.val, right.val);
+                st = makeBinState('-', left, right, val);
+                evaluatedOps += 1;
+                insertCandidate(out, st);
+                sampler.record(st.ast, val, isFull);
+
+                val = Rat.sub(right.val, left.val);
+                st = makeBinState('-', right, left, val);
+                evaluatedOps += 1;
+                insertCandidate(out, st);
+                sampler.record(st.ast, val, isFull);
+              }
+
+              // *
+              if (cfg.allowMul) {
+                val = Rat.mul(left.val, right.val);
+                st = makeBinState('*', left, right, val);
+                evaluatedOps += 1;
+                insertCandidate(out, st);
+                sampler.record(st.ast, val, isFull);
+              }
+
+              // / (left / right & right / left)
+              if (cfg.allowDiv) {
+                if (right.val.n !== 0n) {
+                  val = Rat.div(left.val, right.val);
+                  if (cfg.allowFractions || val.d === 1n) {
+                    st = makeBinState('/', left, right, val);
+                    evaluatedOps += 1;
+                    insertCandidate(out, st);
+                    sampler.record(st.ast, val, isFull);
+                  }
+                }
+                if (left.val.n !== 0n) {
+                  val = Rat.div(right.val, left.val);
+                  if (cfg.allowFractions || val.d === 1n) {
+                    st = makeBinState('/', right, left, val);
+                    evaluatedOps += 1;
+                    insertCandidate(out, st);
+                    sampler.record(st.ast, val, isFull);
+                  }
                 }
               }
             }
@@ -1558,20 +1769,21 @@
         for (const st of dp[fullMask][u].values()) {
           if (!Rat.isTen(st.val)) continue;
           totalAtStage += 1;
-          const prev = globalSeenCanon.get(st.canon);
+          const ck = conceptKey(st.ast);
+          const prev = globalSeenCanon.get(ck);
           if (!prev) {
-            const sol = finalizeSolution(st);
-            globalSeenCanon.set(st.canon, sol);
+            const sol = finalizeSolution(st, ck);
+            globalSeenCanon.set(ck, sol);
             globalByStage[sol.minStage].push(sol);
             addedAtStage.push(sol);
           } else {
-            const cand = finalizeSolution(st);
+            const cand = finalizeSolution(st, ck);
             if (compareCandidates(cand, prev) < 0) {
               // Replace with strictly shallower/simpler representation and re-bucket
               const oldArr = globalByStage[prev.minStage];
               const idx = oldArr.indexOf(prev);
               if (idx >= 0) oldArr.splice(idx, 1);
-              globalSeenCanon.set(st.canon, cand);
+              globalSeenCanon.set(ck, cand);
               globalByStage[cand.minStage].push(cand);
               if (cand.minStage === cfg.stage) addedAtStage.push(cand);
             }
@@ -1833,47 +2045,135 @@
     return result;
   }
 
+  function isGuaranteedEmptyPool(rules) {
+    if (hasExtensions(rules)) return false;
+    if (!rules.allowAdd && !rules.allowSub && !rules.allowMul && !rules.allowDiv) {
+      return true;
+    }
+    if (!rules.allowAdd && !rules.allowSub && !rules.allowMul && rules.allowDiv && !rules.allowFractions) {
+      return true;
+    }
+    return false;
+  }
+
+  const _comboDifficultyCache = new Map();
+  function getComboPool(digitCount, rules) {
+    const key = `${digitCount}|${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}|${rules.allowFractions ? 1 : 0}|${rules.allowAdd ? 1 : 0}${rules.allowSub ? 1 : 0}${rules.allowMul ? 1 : 0}${rules.allowDiv ? 1 : 0}`;
+    if (_comboDifficultyCache.has(key)) return _comboDifficultyCache.get(key);
+    const pools = { easy: [], normal: [], hard: [], solvable: [] };
+    const combos = generateCombinations(digitCount);
+    for (let i = 0; i < combos.length; i += 1) {
+      const d = combos[i];
+      if (!isSolvableFast(d, rules)) continue;
+      pools.solvable.push(d);
+      const res = solveSync(d, rules, { mode: 'representative' });
+      if (res.solved && res.representative) {
+        const tier = evaluateDifficulty(res).tier;
+        if (tier === 'easy' || tier === 'normal' || tier === 'hard') {
+          pools[tier].push(d);
+        }
+      }
+    }
+    if (_comboDifficultyCache.size >= 24) {
+      const oldest = _comboDifficultyCache.keys().next().value;
+      _comboDifficultyCache.delete(oldest);
+    }
+    _comboDifficultyCache.set(key, pools);
+    return pools;
+  }
+
+  function shuffleDigits(digits, rng) {
+    const chars = String(digits).split('');
+    for (let i = chars.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rng() * (i + 1)) % (i + 1);
+      const tmp = chars[i];
+      chars[i] = chars[j];
+      chars[j] = tmp;
+    }
+    if (chars.length >= 3 && chars[0] === '0') {
+      const nz = [];
+      for (let i = 1; i < chars.length; i += 1) {
+        if (chars[i] !== '0') nz.push(i);
+      }
+      if (nz.length > 0) {
+        const pick = nz[Math.floor(rng() * nz.length) % nz.length];
+        const tmp = chars[0];
+        chars[0] = chars[pick];
+        chars[pick] = tmp;
+      }
+    }
+    return chars.join('');
+  }
+
   const _twoDigitDifficultyCache = new Map();
   function getTwoDigitPool(difficulty, rules) {
-    const key = `${difficulty}|${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}|${rules.allowFractions ? 1 : 0}`;
+    const key = `${difficulty}|${rules.concat}|${rules.allowSqrt ? 1 : 0}|${rules.squareMode}|${rules.allowFractions ? 1 : 0}|${rules.allowAdd ? 1 : 0}${rules.allowSub ? 1 : 0}${rules.allowMul ? 1 : 0}${rules.allowDiv ? 1 : 0}`;
     if (_twoDigitDifficultyCache.has(key)) return _twoDigitDifficultyCache.get(key);
     const list = [];
     for (let v = 10; v <= 99; v += 1) {
       const d = String(v);
-      if (matchesDifficulty(d, 2, difficulty, rules)) list.push(d);
+      if (difficulty === 'solvable') {
+        if (isSolvableFast(d, rules)) list.push(d);
+      } else if (isSolvableFast(d, rules) && matchesDifficulty(d, 2, difficulty, rules)) {
+        list.push(d);
+      }
     }
     _twoDigitDifficultyCache.set(key, list);
     return list;
   }
 
   function matchesDifficulty(digits, digitCount, difficulty, rules) {
+    void digitCount;
     if (difficulty === 'any') return true;
+    if (!isSolvableFast(digits, rules)) return false;
     const res = solveSync(digits, rules, { mode: 'representative' });
     if (!res.solved || !res.representative) return false;
-    const rep = res.representative;
-    const shallowCount = res.solutionsByStage[rep.minStage].length;
-    const extEnabled = hasExtensions(rules);
+    return evaluateDifficulty(res).tier === difficulty;
+  }
 
-    if (!extEnabled) {
-      if (difficulty === 'easy') return rep.arithTier === 0;
-      if (difficulty === 'normal') return rep.arithTier === 1 && (digitCount !== 4 || shallowCount >= 3);
-      if (difficulty === 'hard') return rep.arithTier >= 2 || (digitCount === 4 && shallowCount <= 2 && rep.arithTier >= 1);
-      return true;
+  function generateCombinations(digitCount) {
+    const dc = digitCount === 2 || digitCount === 3 || digitCount === 4 ? digitCount : 4;
+    const out = [];
+    function rec(start, left, cur) {
+      if (left === 0) {
+        out.push(cur);
+        return;
+      }
+      for (let d = start; d <= 9; d += 1) {
+        rec(d, left - 1, cur + d);
+      }
     }
+    rec(0, dc, '');
+    return out;
+  }
 
-    if (difficulty === 'easy') {
-      return rep.minStage === 'L1' && rep.arithTier === 0;
+  function classifyCatalogItem(digitsInput, rulesInput) {
+    const norm = normalizeInput(digitsInput);
+    if (!norm.ok) throw new Error(`Invalid input digits: ${digitsInput}`);
+    const digits = norm.digits;
+    const rules = normalizeRules(rulesInput);
+    if (!isSolvableFast(digits, rules)) {
+      return {
+        digits,
+        solved: false,
+        difficulty: 'unsolved',
+        score: 999,
+        expr: null,
+        stage: null,
+        conceptCount: 0
+      };
     }
-    if (difficulty === 'normal') {
-      if (rep.minStage === 'L1' && rep.arithTier === 0) return false;
-      if (rep.arithTier >= 2) return false;
-      if (rep.minStage === 'L1' && digitCount === 4) return shallowCount >= 3;
-      return true;
-    }
-    if (difficulty === 'hard') {
-      return rep.arithTier >= 2 || (shallowCount <= 2 && !(rep.minStage === 'L1' && rep.arithTier === 0));
-    }
-    return true;
+    const res = solveSync(digits, rules, { mode: 'representative' });
+    const diff = evaluateDifficulty(res);
+    return {
+      digits,
+      solved: res.solved,
+      difficulty: diff.tier,
+      score: diff.score,
+      expr: res.representative ? res.representative.expr : null,
+      stage: res.shallowestStage,
+      conceptCount: diff.conceptCount
+    };
   }
 
   function generateRandomProblem(options) {
@@ -1886,57 +2186,160 @@
       difficulty = opts.includeUnsolvable === true ? 'any' : 'normal';
     }
     const previousDigits = typeof opts.previousDigits === 'string' ? opts.previousDigits : null;
+    const prevComboKey = previousDigits ? comboKey(previousDigits) : null;
+    const excludeSet = new Set();
+    if (opts.excludeComboKeys) {
+      for (const k of opts.excludeComboKeys) {
+        if (typeof k === 'string' && k) excludeSet.add(comboKey(k));
+      }
+    }
     const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
 
     const minVal = digitCount === 2 ? 10 : digitCount === 3 ? 100 : 1000;
     const maxVal = digitCount === 2 ? 99 : digitCount === 3 ? 999 : 9999;
     const span = maxVal - minVal + 1;
 
-    if (difficulty === 'any') {
+    function pickRandomDigits() {
+      for (let i = 0; i < 40; i += 1) {
+        const cand = String(minVal + (Math.floor(rng() * span) % span));
+        const ck = comboKey(cand);
+        if (ck !== prevComboKey && !excludeSet.has(ck)) return cand;
+      }
       let picked = String(minVal + (Math.floor(rng() * span) % span));
-      if (picked === previousDigits) {
+      if (comboKey(picked) === prevComboKey) {
         const nextNum = Number(picked) + 1;
         picked = String(nextNum > maxVal ? minVal : nextNum);
       }
-      return { digits: picked, digitCount, difficulty, isL1Guaranteed: false };
+      return picked;
+    }
+
+    if (difficulty === 'any' || isGuaranteedEmptyPool(rules)) {
+      return { digits: pickRandomDigits(), digitCount, difficulty, isL1Guaranteed: false };
     }
 
     if (digitCount === 2) {
       let pool = getTwoDigitPool(difficulty, rules);
-      if (pool.length === 0 && difficulty === 'hard') {
-        pool = getTwoDigitPool('normal', rules);
-      }
-      if (pool.length === 0) {
-        pool = getTwoDigitPool('easy', rules);
-      }
-      const filtered = previousDigits ? pool.filter((d) => d !== previousDigits) : pool;
-      const list = filtered.length ? filtered : pool;
+      if (pool.length === 0 && difficulty === 'hard') pool = getTwoDigitPool('normal', rules);
+      if (pool.length === 0) pool = getTwoDigitPool('easy', rules);
+      if (pool.length === 0) pool = getTwoDigitPool('solvable', rules);
+      const fresh = pool.filter((d) => {
+        const ck = comboKey(d);
+        return ck !== prevComboKey && !excludeSet.has(ck);
+      });
+      const fallback = prevComboKey ? pool.filter((d) => comboKey(d) !== prevComboKey) : pool;
+      const list = fresh.length ? fresh : (fallback.length ? fallback : pool);
       if (list.length > 0) {
         const idx = Math.floor(rng() * list.length) % list.length;
         return { digits: list[idx], digitCount: 2, difficulty, isL1Guaranteed: !hasExtensions(rules) };
       }
-      return { digits: '46', digitCount: 2, difficulty, isL1Guaranteed: true };
+      return { digits: pickRandomDigits(), digitCount: 2, difficulty, isL1Guaranteed: false };
     }
 
-    // 3 or 4 digits: bounded rejection sampling + deterministic linear fallback
-    for (let attempt = 0; attempt < 160; attempt += 1) {
-      const candidate = String(minVal + (Math.floor(rng() * span) % span));
-      if (candidate === previousDigits) continue;
-      if (matchesDifficulty(candidate, digitCount, difficulty, rules)) {
-        return { digits: candidate, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
+    // For permutation-invariant rules (concat !== 'adjacent'), sample exact combo pools
+    // so rare tiers such as 4-digit 'hard' (21/715) are always found deterministically.
+    if (rules.concat !== 'adjacent') {
+      const pools = getComboPool(digitCount, rules);
+      let pool = pools[difficulty];
+      if (!pool || pool.length === 0) {
+        if (difficulty === 'hard') pool = pools.normal;
+        if (!pool || pool.length === 0) pool = pools.easy;
+        if (!pool || pool.length === 0) pool = pools.solvable;
       }
+      if (pool && pool.length > 0) {
+        const fresh = pool.filter((d) => {
+          const ck = comboKey(d);
+          return ck !== prevComboKey && !excludeSet.has(ck);
+        });
+        const fallback = prevComboKey ? pool.filter((d) => comboKey(d) !== prevComboKey) : pool;
+        const list = fresh.length ? fresh : (fallback.length ? fallback : pool);
+        const pickedCombo = list[Math.floor(rng() * list.length) % list.length];
+        let digitsOut = pickedCombo;
+        if (rules.concat === 'free') {
+          for (let tries = 0; tries < 16; tries += 1) {
+            const cand = shuffleDigits(pickedCombo, rng);
+            if (matchesDifficulty(cand, digitCount, difficulty, rules)) {
+              digitsOut = cand;
+              break;
+            }
+          }
+        } else {
+          digitsOut = shuffleDigits(pickedCombo, rng);
+        }
+        return { digits: digitsOut, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
+      }
+      return { digits: pickRandomDigits(), digitCount, difficulty, isL1Guaranteed: false };
+    }
+
+    let softMatch = null;
+    let softNormal = null;
+    // adjacent concat: bounded rejection sampling preferring unseen combinations
+    for (let attempt = 0; attempt < 240; attempt += 1) {
+      const candidate = String(minVal + (Math.floor(rng() * span) % span));
+      const ck = comboKey(candidate);
+      if (ck === prevComboKey) continue;
+      if (isSolvableFast(candidate, rules)) {
+        const res = solveSync(candidate, rules, { mode: 'representative' });
+        const tier = res.solved && res.representative ? evaluateDifficulty(res).tier : 'unsolved';
+        if (tier === difficulty) {
+          if (!excludeSet.has(ck)) {
+            return { digits: candidate, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
+          }
+          if (!softMatch) softMatch = candidate;
+        } else if (difficulty === 'hard' && tier === 'normal' && !softNormal && !excludeSet.has(ck)) {
+          softNormal = candidate;
+        }
+      }
+    }
+    if (softMatch) {
+      return { digits: softMatch, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
     }
 
     const startOffset = Math.floor(rng() * span) % span;
-    for (let i = 0; i < span; i += 1) {
+    const deadline = nowMs() + 120;
+    for (let i = 0; i < span && nowMs() < deadline; i += 1) {
       const candidate = String(minVal + ((startOffset + i) % span));
-      if (candidate === previousDigits) continue;
-      if (matchesDifficulty(candidate, digitCount, difficulty, rules)) {
-        return { digits: candidate, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
+      const ck = comboKey(candidate);
+      if (ck === prevComboKey) continue;
+      if (isSolvableFast(candidate, rules)) {
+        const res = solveSync(candidate, rules, { mode: 'representative' });
+        const tier = res.solved && res.representative ? evaluateDifficulty(res).tier : 'unsolved';
+        if (tier === difficulty) {
+          if (!excludeSet.has(ck)) {
+            return { digits: candidate, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
+          }
+          if (!softMatch) softMatch = candidate;
+        } else if (difficulty === 'hard' && tier === 'normal' && !softNormal && !excludeSet.has(ck)) {
+          softNormal = candidate;
+        }
       }
     }
+    if (softMatch) {
+      return { digits: softMatch, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
+    }
+    if (softNormal) {
+      return { digits: softNormal, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
+    }
 
-    return { digits: digitCount === 3 ? '127' : '9886', digitCount, difficulty, isL1Guaranteed: true };
+    // Fallback: any solvable problem under the current rules (bounded time)
+    const fbOffset = Math.floor(rng() * span) % span;
+    const fbDeadline = nowMs() + 60;
+    let softSolvable = null;
+    for (let i = 0; i < span && nowMs() < fbDeadline; i += 1) {
+      const candidate = String(minVal + ((fbOffset + i) % span));
+      const ck = comboKey(candidate);
+      if (ck === prevComboKey) continue;
+      if (isSolvableFast(candidate, rules)) {
+        if (!excludeSet.has(ck)) {
+          return { digits: candidate, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
+        }
+        if (!softSolvable) softSolvable = candidate;
+      }
+    }
+    if (softSolvable) {
+      return { digits: softSolvable, digitCount, difficulty, isL1Guaranteed: !hasExtensions(rules) };
+    }
+
+    return { digits: pickRandomDigits(), digitCount, difficulty, isL1Guaranteed: false };
   }
 
   // Silence unused lint hint for helpers kept for clarity
@@ -1955,14 +2358,20 @@
     getStageLabel,
     getSubStageLabel,
     evalAst,
+    comboKey,
     canonicalKey,
+    conceptKey,
+    evaluateDifficulty,
     formatExpression,
     formatBreakdown,
     buildHighlightPlan,
     buildHints,
     compareSolutions: compareCandidates,
     checkBasicL1Exists,
+    isSolvableFast,
     checkSolvability,
+    generateCombinations,
+    classifyCatalogItem,
     solveSync,
     solveAsync,
     generateRandomProblem

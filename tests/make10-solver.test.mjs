@@ -5,8 +5,9 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const Solver = require('../miniapps/make10/solver.js');
 
-const EXT_RULES = { concat: 'adjacent', allowSqrt: true, squareMode: 'consume2' };
-const FREE_RULES = { concat: 'adjacent', allowSqrt: true, squareMode: 'free' };
+const FRAC_RULES = Object.assign({}, Solver.DEFAULT_RULES, { allowFractions: true });
+const EXT_RULES = { concat: 'adjacent', allowSqrt: true, squareMode: 'consume2', allowFractions: true };
+const FREE_RULES = { concat: 'adjacent', allowSqrt: true, squareMode: 'free', allowFractions: true };
 
 function flattenTokens(tokens) {
   let s = '';
@@ -17,10 +18,19 @@ function flattenTokens(tokens) {
   return s;
 }
 
-test('DEFAULT_RULES is pure arithmetic (no concat, no square, no sqrt, allowFractions true)', () => {
-  assert.deepEqual(Solver.DEFAULT_RULES, { concat: 'none', allowSqrt: false, squareMode: 'off', allowFractions: true });
+test('DEFAULT_RULES is integer pure arithmetic (all 4 ops ON, fractions OFF, extensions OFF)', () => {
+  assert.deepEqual(Solver.DEFAULT_RULES, {
+    concat: 'none',
+    allowSqrt: false,
+    squareMode: 'off',
+    allowFractions: false,
+    allowAdd: true,
+    allowSub: true,
+    allowMul: true,
+    allowDiv: true
+  });
   assert.equal(Solver.hasExtensions(Solver.DEFAULT_RULES), false);
-  assert.equal(Solver.hasExtensions({ concat: 'none', allowSqrt: false, squareMode: 'off', allowFractions: false }), false);
+  assert.equal(Solver.hasExtensions(FRAC_RULES), false);
   assert.equal(Solver.hasExtensions(EXT_RULES), true);
   assert.deepEqual(Solver.getEnabledStages(Solver.DEFAULT_RULES), ['L1']);
 });
@@ -113,8 +123,9 @@ test('Arithmetic tier ordering: (+−) < (+−×) < (int ÷) < (negative) < (fra
   assert.equal(r1234.representative.negativeCount, 0);
   assert.equal(r1234.representative.fractionCount, 0);
 
-  // 1199 requires fractions (arithTier=4)
-  const r1199 = Solver.solveSync('1199', Solver.DEFAULT_RULES, { mode: 'all' });
+  // 1199 requires fractions (unsolvable by default, arithTier=4 when fractions ON)
+  assert.equal(Solver.solveSync('1199', Solver.DEFAULT_RULES, { mode: 'all' }).solved, false);
+  const r1199 = Solver.solveSync('1199', FRAC_RULES, { mode: 'all' });
   assert.equal(r1199.representative.arithTier, 4);
   assert.ok(r1199.representative.fractionCount > 0);
 
@@ -143,7 +154,7 @@ test('buildHighlightPlan returns exact aligned token groups and skips flat chain
   assert.equal(flattenTokens(p9886.steps[0]), '64 − 54');
 
   // 1199 -> fraction multi-step (no undef, exact operand order preserved, fraction wrapped in mul)
-  const r1199 = Solver.solveSync('1199', Solver.DEFAULT_RULES, { mode: 'representative' });
+  const r1199 = Solver.solveSync('1199', FRAC_RULES, { mode: 'representative' });
   const p1199 = Solver.buildHighlightPlan(r1199.representative.ast);
   assert.ok(p1199 !== null);
   assert.equal(flattenTokens(p1199.mainTokens), r1199.representative.expr);
@@ -180,30 +191,52 @@ test('squareMode consume2 consumes one input 2 digit, while free allows symbol r
   assert.ok(r2263.allSolutions.some((s) => s.expr === '6² ÷ 3 − 2'));
 });
 
-test('checkSolvability adapts cleanly between pure arithmetic and extension modes', () => {
-  // Pure arithmetic default: green = (+−× int >= 0), yellow = (÷/neg/frac), red = unsolved
-  const p9886 = Solver.checkSolvability('9886', Solver.DEFAULT_RULES);
-  assert.equal(p9886.signalMode, 'arithmetic');
-  assert.equal(p9886.signal, 'green');
-  assert.equal(p9886.subTier, 'basic');
+test('checkSolvability returns unified pattern-based difficulty signals (green=easy, yellow=normal, red=hard, unsolved)', () => {
+  // Easy (green): 1234, 627, 848
+  for (const d of ['1234', '627', '848']) {
+    const chk = Solver.checkSolvability(d, Solver.DEFAULT_RULES);
+    assert.equal(chk.solvable, true, d);
+    assert.equal(chk.difficulty, 'easy', d);
+    assert.equal(chk.signal, 'green', d);
+  }
 
-  const p1199 = Solver.checkSolvability('1199', Solver.DEFAULT_RULES);
-  assert.equal(p1199.signalMode, 'arithmetic');
-  assert.equal(p1199.signal, 'yellow');
-  assert.equal(p1199.subTier, 'advanced');
+  // Normal (yellow): 9886, 1114
+  for (const d of ['9886', '1114']) {
+    const chk = Solver.checkSolvability(d, Solver.DEFAULT_RULES);
+    assert.equal(chk.solvable, true, d);
+    assert.equal(chk.difficulty, 'normal', d);
+    assert.equal(chk.signal, 'yellow', d);
+  }
 
-  const p231 = Solver.checkSolvability('231', Solver.DEFAULT_RULES);
-  assert.equal(p231.signalMode, 'arithmetic');
-  assert.equal(p231.signal, 'red');
+  // Hard (red): 9999 (default), 1199 / 3478 (fractions ON)
+  const p9999 = Solver.checkSolvability('9999', Solver.DEFAULT_RULES);
+  assert.equal(p9999.solvable, true);
+  assert.equal(p9999.difficulty, 'hard');
+  assert.equal(p9999.signal, 'red');
+  for (const d of ['1199', '3478']) {
+    const chk = Solver.checkSolvability(d, FRAC_RULES);
+    assert.equal(chk.solvable, true, d);
+    assert.equal(chk.difficulty, 'hard', d);
+    assert.equal(chk.signal, 'red', d);
+  }
 
-  // Extension mode: green = L1, yellow = L2/L3, red = unsolved
+  // Unsolved: 7788, 1199 (default), 231 (default)
+  for (const d of ['7788', '1199', '231']) {
+    const chk = Solver.checkSolvability(d, Solver.DEFAULT_RULES);
+    assert.equal(chk.solvable, false, d);
+    assert.equal(chk.difficulty, 'unsolved', d);
+    assert.equal(chk.signal, 'unsolved', d);
+  }
+
+  // Extension mode promotes stage accurately
   const e231 = Solver.checkSolvability('231', EXT_RULES);
-  assert.equal(e231.signalMode, 'extension');
-  assert.equal(e231.signal, 'yellow');
+  assert.equal(e231.solvable, true);
   assert.equal(e231.shallowestStage, 'L3');
   const e1199 = Solver.checkSolvability('1199', EXT_RULES);
-  assert.equal(e1199.signalMode, 'extension');
-  assert.equal(e1199.signal, 'green');
+  assert.equal(e1199.solvable, true);
+  assert.equal(e1199.shallowestStage, 'L1');
+  assert.equal(e1199.difficulty, 'hard');
+  assert.equal(e1199.signal, 'red');
 });
 
 test('Deterministic representative selection and breakdown formatting', () => {
@@ -234,35 +267,44 @@ test('solveAsync emits real search events including isClose and supports AbortCo
   assert.equal(cRes.cancelled, true);
 });
 
-test('Orthogonal random difficulty respects current rules (pure arithmetic vs extensions)', () => {
+test('Orthogonal random difficulty respects pattern tiers and excludeComboKeys avoids permutations', () => {
   for (const dc of [2, 3, 4]) {
     for (const difficulty of ['easy', 'normal', 'hard', 'any']) {
       let prev = null;
+      const seenCombos = new Set();
       for (let i = 0; i < 6; i += 1) {
-        const p = Solver.generateRandomProblem({ digitCount: dc, difficulty, rules: Solver.DEFAULT_RULES, previousDigits: prev });
+        const p = Solver.generateRandomProblem({
+          digitCount: dc,
+          difficulty,
+          rules: Solver.DEFAULT_RULES,
+          previousDigits: prev,
+          excludeComboKeys: seenCombos
+        });
         assert.equal(p.digits.length, dc);
-        assert.notEqual(p.digits, prev);
-        if (difficulty === 'easy') {
-          const res = Solver.solveSync(p.digits, Solver.DEFAULT_RULES, { mode: 'representative' });
-          assert.equal(res.solved, true);
-          assert.equal(res.representative.arithTier, 0);
-        } else if (difficulty === 'normal') {
-          const res = Solver.solveSync(p.digits, Solver.DEFAULT_RULES, { mode: 'representative' });
-          assert.equal(res.solved, true);
-          assert.equal(res.representative.arithTier, 1);
-        } else if (difficulty === 'hard') {
-          const res = Solver.solveSync(p.digits, Solver.DEFAULT_RULES, { mode: 'representative' });
-          assert.equal(res.solved, true);
+        if (prev && dc === 4) {
+          assert.notEqual(Solver.comboKey(p.digits), Solver.comboKey(prev));
         }
+        if (prev && dc === 3 && difficulty !== 'hard') {
+          assert.notEqual(Solver.comboKey(p.digits), Solver.comboKey(prev));
+        }
+        if (difficulty !== 'any') {
+          const res = Solver.solveSync(p.digits, Solver.DEFAULT_RULES, { mode: 'representative' });
+          assert.equal(res.solved, true);
+          if (dc === 4) {
+            assert.equal(Solver.evaluateDifficulty(res).tier, difficulty);
+          }
+        }
+        seenCombos.add(Solver.comboKey(p.digits));
         prev = p.digits;
       }
     }
   }
-  // With extensions enabled, easy still uses only +− and hard stays solvable under EXT_RULES
+  // With extensions enabled, easy stays easy and hard stays solvable under EXT_RULES
   const extHard = Solver.generateRandomProblem({ digitCount: 4, difficulty: 'hard', rules: EXT_RULES });
   assert.equal(Solver.checkSolvability(extHard.digits, EXT_RULES).solvable, true);
+  assert.equal(Solver.checkSolvability(extHard.digits, EXT_RULES).difficulty, 'hard');
   const extEasy = Solver.generateRandomProblem({ digitCount: 4, difficulty: 'easy', rules: EXT_RULES });
-  assert.equal(Solver.solveSync(extEasy.digits, EXT_RULES, { mode: 'representative' }).representative.arithTier, 0);
+  assert.equal(Solver.checkSolvability(extEasy.digits, EXT_RULES).difficulty, 'easy');
 });
 
 test('buildHints provides non-spoiler staged hints across arithmetic and extension cases', () => {
@@ -274,9 +316,9 @@ test('buildHints provides non-spoiler staged hints across arithmetic and extensi
   assert.deepEqual(h9886[1], { kind: 'frame', text: '□ − □ = 10' });
   assert.deepEqual(h9886[2], { kind: 'first', expr: '8 × 8', valueText: '64' });
 
-  // 1199: (1 ÷ 9 + 1) × 9 (3 ops, fraction) -> 3 hints
-  const r1199 = Solver.solveSync('1199', Solver.DEFAULT_RULES, { mode: 'representative' });
-  const h1199 = Solver.buildHints(r1199.representative, Solver.DEFAULT_RULES);
+  // 1199: (1 ÷ 9 + 1) × 9 (3 ops, fraction) -> 3 hints (with allowFractions: true)
+  const r1199 = Solver.solveSync('1199', FRAC_RULES, { mode: 'representative' });
+  const h1199 = Solver.buildHints(r1199.representative, FRAC_RULES);
   assert.equal(h1199.length, 3);
   assert.equal(h1199[0].kind, 'ops');
   assert.deepEqual(h1199[0].ops, ['+', '×', '÷']);
@@ -284,10 +326,10 @@ test('buildHints provides non-spoiler staged hints across arithmetic and extensi
   assert.deepEqual(h1199[1], { kind: 'frame', text: '□ × 9 = 10' });
   assert.deepEqual(h1199[2], { kind: 'first', expr: '1 ÷ 9', valueText: '1/9' });
 
-  // 3478 & 1158: 3 hints, no spoilers, no undef
+  // 3478 & 1158: 3 hints, no spoilers, no undef (with allowFractions: true)
   for (const d of ['3478', '1158']) {
-    const res = Solver.solveSync(d, Solver.DEFAULT_RULES, { mode: 'representative' });
-    const hints = Solver.buildHints(res.representative, Solver.DEFAULT_RULES);
+    const res = Solver.solveSync(d, FRAC_RULES, { mode: 'representative' });
+    const hints = Solver.buildHints(res.representative, FRAC_RULES);
     assert.equal(hints.length, 3);
     assert.equal(hints[1].kind, 'frame');
     assert.ok(hints[1].text.includes('□'));
@@ -347,6 +389,79 @@ test('buildHints provides non-spoiler staged hints across arithmetic and extensi
   assert.ok(checked >= 350, `Expected >=350 solved cases in sweep, got ${checked}`);
 });
 
+test('Individual arithmetic operator toggles work accurately across solver, solvability, and random generation', () => {
+  const only = (patch) => Object.assign({}, Solver.DEFAULT_RULES, {
+    allowAdd: false,
+    allowSub: false,
+    allowMul: false,
+    allowDiv: false
+  }, patch);
+
+  // + only: 1234 solvable, 9886 unsolvable
+  const addOnly = only({ allowAdd: true });
+  assert.equal(Solver.getStageLabel('L1', addOnly), '+');
+  assert.equal(Solver.checkSolvability('1234', addOnly).solvable, true);
+  assert.equal(Solver.solveSync('1234', addOnly, { mode: 'representative' }).solved, true);
+  assert.equal(Solver.checkSolvability('9886', addOnly).solvable, false);
+  assert.equal(Solver.solveSync('9886', addOnly, { mode: 'all' }).solved, false);
+
+  // − only: 109 solvable via 9 − (0 − 1), no 2-digit solvable
+  const subOnly = only({ allowSub: true });
+  assert.equal(Solver.getStageLabel('L1', subOnly), '−');
+  assert.equal(Solver.checkSolvability('109', subOnly).solvable, true);
+  assert.equal(Solver.solveSync('109', subOnly, { mode: 'representative' }).solved, true);
+  for (let v = 10; v <= 99; v += 1) {
+    assert.equal(Solver.checkSolvability(String(v), subOnly).solvable, false);
+  }
+
+  // × only: 25 solvable, 46 unsolvable
+  const mulOnly = only({ allowMul: true });
+  assert.equal(Solver.getStageLabel('L1', mulOnly), '×');
+  assert.equal(Solver.checkSolvability('25', mulOnly).solvable, true);
+  assert.equal(Solver.solveSync('25', mulOnly, { mode: 'representative' }).solved, true);
+  assert.equal(Solver.checkSolvability('46', mulOnly).solvable, false);
+
+  // ÷ only: unsolvable without fractions; 125 solvable via 5 ÷ (1 ÷ 2) with fractions ON
+  const divNoFrac = only({ allowDiv: true, allowFractions: false });
+  const divWithFrac = only({ allowDiv: true, allowFractions: true });
+  assert.equal(Solver.checkSolvability('125', divNoFrac).solvable, false);
+  assert.equal(Solver.solveSync('125', divNoFrac, { mode: 'all' }).solved, false);
+  assert.equal(Solver.checkSolvability('125', divWithFrac).solvable, true);
+  assert.equal(Solver.solveSync('125', divWithFrac, { mode: 'representative' }).solved, true);
+
+  // + − × (÷ OFF): 1167 unsolvable, 9886 solvable
+  const noDiv = Object.assign({}, Solver.DEFAULT_RULES, { allowDiv: false });
+  assert.equal(Solver.getStageLabel('L1', noDiv), '+−×');
+  assert.equal(Solver.checkSolvability('1167', noDiv).solvable, false);
+  assert.equal(Solver.solveSync('1167', noDiv, { mode: 'all' }).solved, false);
+  assert.equal(Solver.checkSolvability('9886', noDiv).solvable, true);
+
+  // All 4 ops OFF: normal unsolvable; concat ON solves '10'
+  const allOff = only({});
+  assert.equal(Solver.getStageLabel('L1', allOff), '四則なし');
+  assert.equal(Solver.checkSolvability('9886', allOff).solvable, false);
+  assert.equal(Solver.solveSync('9886', allOff, { mode: 'all' }).solved, false);
+  const allOffConcat = Object.assign({}, allOff, { concat: 'adjacent' });
+  assert.equal(Solver.checkSolvability('10', allOffConcat).solvable, true);
+  assert.equal(Solver.solveSync('10', allOffConcat, { mode: 'representative' }).solved, true);
+
+  // generateRandomProblem must never hang and must return valid digit lengths across extreme subsets
+  for (const rules of [allOff, divNoFrac, divWithFrac, addOnly, subOnly, mulOnly, noDiv]) {
+    for (const dc of [2, 3, 4]) {
+      for (const difficulty of ['easy', 'normal', 'hard', 'any']) {
+        const t0 = performance.now();
+        const p = Solver.generateRandomProblem({ digitCount: dc, difficulty, rules });
+        const elapsed = performance.now() - t0;
+        assert.equal(p.digits.length, dc);
+        assert.ok(elapsed < 500, `Random generation too slow (${elapsed}ms) for ${dc}/${difficulty}`);
+        if (p.isL1Guaranteed) {
+          assert.equal(Solver.checkSolvability(p.digits, rules).solvable, true, `${p.digits} marked guaranteed but unsolvable`);
+        }
+      }
+    }
+  }
+});
+
 test('allowFractions false blocks intermediate fractions, keeps exact integer div, promotes L3, and random sampling stays compliant', () => {
   const noFrac = { concat: 'none', allowSqrt: false, squareMode: 'off', allowFractions: false };
 
@@ -356,7 +471,7 @@ test('allowFractions false blocks intermediate fractions, keeps exact integer di
     assert.equal(res.solved, false, `${d} should be unsolvable without fractions`);
     const chk = Solver.checkSolvability(d, noFrac);
     assert.equal(chk.solvable, false, `${d} checkSolvability should be false`);
-    assert.equal(chk.signal, 'red', `${d} signal should be red`);
+    assert.equal(chk.signal, 'unsolved', `${d} signal should be unsolved`);
   }
 
   // Exact integer division (6 / 3 + 8 = 10 -> arithTier 2) remains solvable with zero fractions
@@ -365,12 +480,13 @@ test('allowFractions false blocks intermediate fractions, keeps exact integer di
   assert.ok(r638.allSolutions.every((s) => s.fractionCount === 0));
   assert.ok(r638.allSolutions.some((s) => s.arithTier === 2));
 
-  // Promotion: 1199 with allowSqrt: true and allowFractions: false promotes to L3 (9 + √9 - 1 - 1 = 10)
+  // Promotion: 1199 with allowSqrt: true and allowFractions: false promotes to L3 (√9 + 9 - 1 - 1 = 10)
   const sqrtNoFrac = { concat: 'none', allowSqrt: true, squareMode: 'off', allowFractions: false };
   const chk1199 = Solver.checkSolvability('1199', sqrtNoFrac);
   assert.equal(chk1199.solvable, true);
   assert.equal(chk1199.shallowestStage, 'L3');
-  assert.equal(chk1199.signal, 'yellow');
+  assert.equal(chk1199.difficulty, 'easy');
+  assert.equal(chk1199.signal, 'green');
   const r1199L3 = Solver.solveSync('1199', sqrtNoFrac, { mode: 'all' });
   assert.equal(r1199L3.solved, true);
   assert.equal(r1199L3.shallowestStage, 'L3');
@@ -393,4 +509,93 @@ test('allowFractions false blocks intermediate fractions, keeps exact integer di
       }
     }
   }
+});
+
+test('conceptKey collapses sign-flips, unit/zero-absorption, and subtraction reassociation while keeping distinct concepts', () => {
+  // (-2) * (-5) and 2 * 5
+  const negProd = {
+    type: 'bin', op: '*',
+    left: { type: 'bin', op: '-', left: { type: 'num', text: '1' }, right: { type: 'num', text: '3' } },
+    right: { type: 'bin', op: '-', left: { type: 'num', text: '1' }, right: { type: 'num', text: '6' } }
+  };
+  const posProd = {
+    type: 'bin', op: '*',
+    left: { type: 'bin', op: '-', left: { type: 'num', text: '3' }, right: { type: 'num', text: '1' } },
+    right: { type: 'bin', op: '-', left: { type: 'num', text: '6' }, right: { type: 'num', text: '1' } }
+  };
+  assert.equal(Solver.conceptKey(negProd), Solver.conceptKey(posProd));
+
+  // a - (b - c) === a - b + c
+  const subGroup = {
+    type: 'bin', op: '-',
+    left: { type: 'num', text: '9' },
+    right: { type: 'bin', op: '-', left: { type: 'num', text: '3' }, right: { type: 'num', text: '4' } }
+  };
+  const subFlat = {
+    type: 'bin', op: '+',
+    left: { type: 'bin', op: '-', left: { type: 'num', text: '9' }, right: { type: 'num', text: '3' } },
+    right: { type: 'num', text: '4' }
+  };
+  assert.equal(Solver.conceptKey(subGroup), Solver.conceptKey(subFlat));
+
+  // (-x)^2 === x^2
+  const sqNeg = { type: 'sq', arg: { type: 'bin', op: '-', left: { type: 'num', text: '1' }, right: { type: 'num', text: '4' } } };
+  const sqPos = { type: 'sq', arg: { type: 'bin', op: '-', left: { type: 'num', text: '4' }, right: { type: 'num', text: '1' } } };
+  assert.equal(Solver.conceptKey(sqNeg), Solver.conceptKey(sqPos));
+
+  // x * 1 === x / 1
+  const mul1 = { type: 'bin', op: '*', left: { type: 'num', text: '5' }, right: { type: 'bin', op: '-', left: { type: 'num', text: '3' }, right: { type: 'num', text: '2' } } };
+  const div1 = { type: 'bin', op: '/', left: { type: 'num', text: '5' }, right: { type: 'bin', op: '-', left: { type: 'num', text: '3' }, right: { type: 'num', text: '2' } } };
+  assert.equal(Solver.conceptKey(mul1), Solver.conceptKey(div1));
+
+  // Integrated dedup inside solveSync: 9980 -> 1 concept, 1905 -> 1 concept, 9886 keeps 2 distinct concepts
+  assert.equal(Solver.solveSync('9980', Solver.DEFAULT_RULES, { mode: 'all' }).totalSolutions, 1);
+  assert.equal(Solver.solveSync('1905', Solver.DEFAULT_RULES, { mode: 'all' }).totalSolutions, 1);
+  assert.equal(Solver.solveSync('9886', Solver.DEFAULT_RULES, { mode: 'all' }).totalSolutions, 2);
+});
+
+test('generateCombinations and classifyCatalogItem produce exact sorted unique multisets and classifications', () => {
+  const c2 = Solver.generateCombinations(2);
+  const c3 = Solver.generateCombinations(3);
+  const c4 = Solver.generateCombinations(4);
+  assert.equal(c2.length, 55);
+  assert.equal(c3.length, 220);
+  assert.equal(c4.length, 715);
+  assert.equal(new Set(c4).size, 715);
+  assert.equal(c4[0], '0000');
+  assert.equal(c4[c4.length - 1], '9999');
+
+  const item6889 = Solver.classifyCatalogItem('6889', Solver.DEFAULT_RULES);
+  assert.equal(item6889.solved, true);
+  assert.equal(item6889.difficulty, 'normal');
+  assert.equal(item6889.expr, '8 × 8 − 9 × 6');
+
+  const item0000 = Solver.classifyCatalogItem('0000', Solver.DEFAULT_RULES);
+  assert.equal(item0000.solved, false);
+  assert.equal(item0000.difficulty, 'unsolved');
+  assert.equal(item0000.expr, null);
+});
+
+test('Permutation-invariant representative selection and difficulty scoring prefer smaller intermediates', () => {
+  const pairs = [
+    ['3335', '5333'],
+    ['4458', '8544'],
+    ['5777', '7775'],
+    ['5888', '8885'],
+    ['5999', '9995'],
+    ['458', '845']
+  ];
+  for (const [a, b] of pairs) {
+    const ca = Solver.checkSolvability(a, Solver.DEFAULT_RULES);
+    const cb = Solver.checkSolvability(b, Solver.DEFAULT_RULES);
+    const ra = Solver.solveSync(a, Solver.DEFAULT_RULES, { mode: 'representative' });
+    const rb = Solver.solveSync(b, Solver.DEFAULT_RULES, { mode: 'representative' });
+    assert.equal(ca.difficulty, cb.difficulty, `${a} vs ${b} difficulty mismatch`);
+    assert.equal(ca.difficultyScore, cb.difficultyScore, `${a} vs ${b} score mismatch`);
+    assert.equal(ra.representative.expr, rb.representative.expr, `${a} vs ${b} representative mismatch`);
+  }
+  const r5777 = Solver.solveSync('5777', Solver.DEFAULT_RULES, { mode: 'representative' });
+  assert.equal(r5777.representative.expr, '(7 + 7) ÷ 7 × 5');
+  const r458 = Solver.solveSync('458', Solver.DEFAULT_RULES, { mode: 'representative' });
+  assert.equal(r458.representative.expr, '8 ÷ 4 × 5');
 });
