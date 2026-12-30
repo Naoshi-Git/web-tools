@@ -263,3 +263,85 @@ test('Orthogonal random difficulty respects current rules (pure arithmetic vs ex
   const extEasy = Solver.generateRandomProblem({ digitCount: 4, difficulty: 'easy', rules: EXT_RULES });
   assert.equal(Solver.solveSync(extEasy.digits, EXT_RULES, { mode: 'representative' }).representative.arithTier, 0);
 });
+
+test('buildHints provides non-spoiler staged hints across arithmetic and extension cases', () => {
+  // 9886: 8 × 8 − 9 × 6 (3 ops) -> 3 hints
+  const r9886 = Solver.solveSync('9886', Solver.DEFAULT_RULES, { mode: 'representative' });
+  const h9886 = Solver.buildHints(r9886.representative, Solver.DEFAULT_RULES);
+  assert.equal(h9886.length, 3);
+  assert.deepEqual(h9886[0], { kind: 'ops', ops: ['−', '×'], tags: [] });
+  assert.deepEqual(h9886[1], { kind: 'frame', text: '□ − □ = 10' });
+  assert.deepEqual(h9886[2], { kind: 'first', expr: '8 × 8', valueText: '64' });
+
+  // 1199: (1 ÷ 9 + 1) × 9 (3 ops, fraction) -> 3 hints
+  const r1199 = Solver.solveSync('1199', Solver.DEFAULT_RULES, { mode: 'representative' });
+  const h1199 = Solver.buildHints(r1199.representative, Solver.DEFAULT_RULES);
+  assert.equal(h1199.length, 3);
+  assert.equal(h1199[0].kind, 'ops');
+  assert.deepEqual(h1199[0].ops, ['+', '×', '÷']);
+  assert.ok(h1199[0].tags.includes('分数'));
+  assert.deepEqual(h1199[1], { kind: 'frame', text: '□ × 9 = 10' });
+  assert.deepEqual(h1199[2], { kind: 'first', expr: '1 ÷ 9', valueText: '1/9' });
+
+  // 3478 & 1158: 3 hints, no spoilers, no undef
+  for (const d of ['3478', '1158']) {
+    const res = Solver.solveSync(d, Solver.DEFAULT_RULES, { mode: 'representative' });
+    const hints = Solver.buildHints(res.representative, Solver.DEFAULT_RULES);
+    assert.equal(hints.length, 3);
+    assert.equal(hints[1].kind, 'frame');
+    assert.ok(hints[1].text.includes('□'));
+    assert.notEqual(hints[1].text, `${res.representative.expr} = 10`);
+    assert.equal(hints[2].kind, 'first');
+    assert.notEqual(hints[2].expr, res.representative.expr);
+    assert.notEqual(hints[2].valueText, 'undef');
+  }
+
+  // 1234: pure flat + chain -> 1 hint with のみ
+  const r1234 = Solver.solveSync('1234', Solver.DEFAULT_RULES, { mode: 'representative' });
+  const h1234 = Solver.buildHints(r1234.representative, Solver.DEFAULT_RULES);
+  assert.deepEqual(h1234, [{ kind: 'ops', ops: ['+'], tags: ['のみ'] }]);
+
+  // 46: single op -> 1 hint only
+  const r46 = Solver.solveSync('46', Solver.DEFAULT_RULES, { mode: 'representative' });
+  const h46 = Solver.buildHints(r46.representative, Solver.DEFAULT_RULES);
+  assert.equal(h46.length, 1);
+  assert.equal(h46[0].kind, 'ops');
+
+  // 231 with consume2: 3² + 1 (2 ops) -> 2 hints
+  const r231 = Solver.solveSync('231', EXT_RULES, { mode: 'representative' });
+  const h231 = Solver.buildHints(r231.representative, EXT_RULES);
+  assert.equal(h231.length, 2);
+  assert.deepEqual(h231[0], { kind: 'ops', ops: ['+', 'x²'], tags: ['2を指数'] });
+  assert.deepEqual(h231[1], { kind: 'frame', text: '□ + 1 = 10' });
+
+  // 10 with adjacent concat: trivial concat -> 1 hint
+  const r10 = Solver.solveSync('10', { concat: 'adjacent', allowSqrt: false, squareMode: 'off' }, { mode: 'representative' });
+  const h10 = Solver.buildHints(r10.representative, EXT_RULES);
+  assert.deepEqual(h10, [{ kind: 'ops', ops: [], tags: ['そのまま連結'] }]);
+
+  // Null safety
+  assert.deepEqual(Solver.buildHints(null, Solver.DEFAULT_RULES), []);
+
+  // 500-case sweep across pure and extension rules
+  let checked = 0;
+  for (let n = 1000; n < 1500; n += 1) {
+    const d = String(n);
+    const rules = n % 2 === 0 ? Solver.DEFAULT_RULES : EXT_RULES;
+    const res = Solver.solveSync(d, rules, { mode: 'representative' });
+    if (!res.solved) continue;
+    checked += 1;
+    const hints = Solver.buildHints(res.representative, rules);
+    assert.ok(hints.length >= 1 && hints.length <= 3, `${d}: invalid hint count ${hints.length}`);
+    for (const h of hints) {
+      if (h.kind === 'frame') {
+        assert.ok(h.text.includes('□'), `${d}: frame missing □: ${h.text}`);
+        assert.notEqual(h.text, `${res.representative.expr} = 10`, `${d}: frame leaks full expr`);
+        assert.equal(/undef|NaN/.test(h.text), false, `${d}: frame invalid value`);
+      } else if (h.kind === 'first') {
+        assert.notEqual(h.expr, res.representative.expr, `${d}: first hint leaks full expr`);
+        assert.equal(/undef|NaN/.test(h.expr) || /undef|NaN/.test(h.valueText), false, `${d}: first hint invalid value`);
+      }
+    }
+  }
+  assert.ok(checked >= 350, `Expected >=350 solved cases in sweep, got ${checked}`);
+});
